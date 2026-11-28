@@ -13,6 +13,10 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const hora = (h) => (h === 0 ? "12 am" : h < 12 ? `${h} am` : h === 12 ? "12 pm" : `${h - 12} pm`);
 const franja = (h) => `${hora(h)} – ${hora((h + 1) % 24)}`;
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+// «1 chat nuevo, que todavía no compró» · «3 chats nuevos, de los que compraron 2 (67%)» · «sin chats nuevos».
+const chatsTxt = (c, b) => !c ? "sin chats nuevos"
+  : c === 1 ? `1 chat nuevo, que ${b ? "ya compró" : "todavía no compró"}`
+  : `${c} chats nuevos, ${b ? `de los que compraron ${b} (${pct(b, c)}%)` : "ninguno compró todavía"}`;
 let _fmt = null, _tz = null;
 function diaHora(ts) {
   const tz = getTZ() || "America/Lima";
@@ -124,7 +128,7 @@ export async function montarHorarios(host, { supa, channelId, fromISO, toISO, ve
       ${barras()}
       <div class="hv-det" id="hvDet">${detalle()}</div>
       <div class="hv-cols">
-        <div class="hv-box"><h5>Tus mejores horas</h5>${mejores.length ? mejores.map((x) => `<div class="hv-it"><b>${franja(x.hh)}</b><span>${x.v} venta${x.v === 1 ? "" : "s"} · ${m(x.i)}${x.c ? ` · ${pct(x.b, x.c)}% compró` : ""}</span></div>`).join("") : `<div class="hv-vacio">Sin ventas en estas fechas.</div>`}
+        <div class="hv-box"><h5>Tus mejores horas</h5>${mejores.length ? mejores.map((x) => `<div class="hv-it"><b>${franja(x.hh)}</b><span>${x.v} venta${x.v === 1 ? "" : "s"} · ${m(x.i)}${x.c ? ` · ${pct(x.b, x.c)}% de sus chats nuevos compró` : ""}</span></div>`).join("") : `<div class="hv-vacio">Sin ventas en estas fechas.</div>`}
           ${totalV ? `<div class="hv-it"><b>Mejor día</b><span>los ${DIAS_L[mejorDia]} · ${vD[mejorDia]} venta${vD[mejorDia] === 1 ? "" : "s"} · ${m(iD[mejorDia])}</span></div>` : ""}</div>
         <div class="hv-box"><h5>Llegan chats pero venden poco</h5>${flojas.length ? flojas.map((x) => `<div class="hv-it"><b>${franja(x.hh)}</b><span>${x.c} chats · ${x.b} compr${x.b === 1 ? "ó" : "aron"} (${pct(x.b, x.c)}%)</span></div>`).join("") : `<div class="hv-vacio">Todavía hay pocos chats para comparar horas.</div>`}</div>
       </div>` : `<div class="hv-vacio">Sin ventas ni chats nuevos en estas fechas.</div>`}
@@ -133,7 +137,9 @@ export async function montarHorarios(host, { supa, channelId, fromISO, toISO, ve
   function detalle() {
     if (st.selH == null) return "Toca una barra para ver esa hora.";
     const hh = st.selH;
-    return `<b>De ${franja(hh)}</b>: ${vH[hh]} venta${vH[hh] === 1 ? "" : "s"} · ${m(iH[hh])} · ${cH[hh]} chat${cH[hh] === 1 ? "" : "s"} nuevo${cH[hh] === 1 ? "" : "s"}${cH[hh] ? ` · ${pct(bH[hh], cH[hh])}% de ellos compró` : ""}`;
+    // (28-nov, Rodrigo: «¿por qué dice 0% de ellos compró?» si hubo una venta) Las ventas son de CUALQUIER cliente a esa
+    // hora; los chats nuevos son los que escribieron por primera vez a esa hora. Se dice en palabras qué pasó con ESOS chats.
+    return `<b>De ${franja(hh)}</b>: ${vH[hh]} venta${vH[hh] === 1 ? "" : "s"} · ${m(iH[hh])} · ${chatsTxt(cH[hh], bH[hh])}`;
   }
   host.onclick = (e) => {
     const t = e.target.closest("[data-tog]");
