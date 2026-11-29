@@ -686,6 +686,16 @@ try{ if(/\/panel\/?$/.test(location.pathname) && !location.search && !location.h
   #app.m-ficha .cp-x{top:16px!important;right:calc(16px + 8px)!important;width:32px!important;height:32px!important;border:1px solid var(--border)!important;background:var(--surface-2)!important;color:var(--text)!important;box-shadow:0 1px 3px rgba(15,23,42,.08);cursor:pointer;padding:0}
   #app.m-ficha .cp-x:hover{background:var(--brand-bg)!important;color:var(--brand)!important;border-color:var(--brand)!important}
   .winwrap .wincorto{display:none}
+  /* (29-nov, Rodrigo: «aquí también se corta el nombre») Con la lista y la ficha abiertas en una pantalla ANCHA, la columna
+     del chat queda angosta pero la regla de abajo (por ancho de PANTALLA) no se activaba: los dos chips largos se comían la
+     cabecera y el nombre del cliente se quedaba en el avatar. Ahora decide el ancho del CHAT (container query) y el nombre
+     tiene un mínimo garantizado. */
+  #chatView{container-type:inline-size;container-name:chatcol}
+  @container chatcol (max-width:1100px){
+    .winwrap .winfull{display:none}
+    .winwrap .wincorto{display:inline-flex}
+  }
+  @container chatcol (min-width:560px){ .hd-left{min-width:170px} }
   @media (min-width:721px) and (max-width:1440px){
     .cpanel{display:none}
     #app.ficha-oculta .cpanel{display:none}
