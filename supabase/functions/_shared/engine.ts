@@ -688,7 +688,7 @@ async function runEngineInner(
     }
   }
 
-  if (event.type === "message" && pideCancelar(event.text) && !cancelarSignificaPagar(event.text)) {
+  if (_sinArchivo && pideCancelar(event.text) && !cancelarSignificaPagar(event.text)) {
     const ord = await tienePedidoVivo(db, contactId);
     if (ord) {
       const yaSalio = ESTADOS_DESPACHADO.has(String(ord.estado ?? ""));
@@ -809,7 +809,7 @@ async function runEngineInner(
   // 💻 …pero si esa compra digital pagada es RECIENTE (menos de 48 h), «ya no me interesa / olvídalo» es arrepentirse
   // de lo que acaba de pagar: se le decía «no queda nada pendiente» y nadie se enteraba (auditoría 2026-09-30). Va
   // como la cancelación de una compra digital: la verdad al cliente y el aviso al dueño, que decide si devuelve.
-  if (event.type === "message" && _vivoArr && _vivoArr.estado === "confirmada" && seArrepiente(event.text)
+  if (_sinArchivo && _vivoArr && _vivoArr.estado === "confirmada" && seArrepiente(event.text)
       && Date.now() - new Date(String(_vivoArr.created_at ?? 0)).getTime() < 48 * 3600 * 1000) {
     await deliverMessage(db, channelId, contactId,
       "Entiendo 🙏 Como el acceso ya te llegó, esto lo tiene que revisar una persona del equipo. Ya le aviso y te escribe por acá.").catch(() => {});
@@ -818,7 +818,7 @@ async function runEngineInner(
       { aviso: "fuera" }).catch(() => {});
     return;
   }
-  if (event.type === "message" && (!_vivoArr || _vivoArr.estado === "confirmada") && seArrepiente(event.text)) {
+  if (_sinArchivo && (!_vivoArr || _vivoArr.estado === "confirmada") && seArrepiente(event.text)) {
     await deliverMessage(db, channelId, contactId,
       "Entiendo 🙌 Lo dejamos ahí entonces, no queda nada pendiente. " +
       "Si más adelante lo quieres, me escribes y lo vemos 👍").catch(() => {});
@@ -835,7 +835,7 @@ async function runEngineInner(
   // motorizado salía mañana a una puerta que no iba a comprar, flete perdido (D14-lpienso2,
   // 2026-09-25). Se cancela con la verdad —volver a pedirlo le cuesta un mensaje— y se te avisa.
   // Provincia no entra: sin adelanto no sale nada, y con adelanto ya compró.
-  if (event.type === "message" && _vivoArr && RE_LO_PIENSA_PEDIDO.test(String(event.text ?? ""))
+  if (_sinArchivo && _vivoArr && RE_LO_PIENSA_PEDIDO.test(String(event.text ?? ""))
       && String(_vivoArr.estado ?? "") === "confirmado"
       && String(((_vivoArr.shipping ?? {}) as Record<string, unknown>).zona ?? "") === "lima"
       && ((_vivoArr.shipping ?? {}) as Record<string, unknown>).pago_adelantado_por_validar !== true
@@ -864,7 +864,7 @@ async function runEngineInner(
   // 2026-09-25): «ya no, me arrepentí» → «ok» → el ruteo con memoria pegó sus últimos mensajes
   // («la quiero» incluido), relanzó la presentación entera y la IA le mandó el Yape «por si
   // cambias de idea». Al que se despidió se le contesta la despedida y nada más.
-  if (event.type === "message" && RE_ACUSE_CORTO.test(String(event.text ?? ""))) {
+  if (_sinArchivo && RE_ACUSE_CORTO.test(String(event.text ?? ""))) {
     try {
       const { data: _prevIn } = await db.from("messages").select("content").eq("contact_id", contactId).eq("direction", "in")
         .order("ts", { ascending: false }).range(1, 1);
@@ -881,7 +881,7 @@ async function runEngineInner(
   // reciba otra persona. Caía en reprogramar —«le aviso al equipo para que no salga cuando no estés»—, y el
   // pedido se frenaba por nada. Se anota en la REFERENCIA del pedido (sale en el rótulo que lleva el
   // motorizado) y, si es contraentrega, se le recuerda que alguien tiene que pagar al recibir.
-  if (event.type === "message" && !pideDiaDeEntrega(event.text)
+  if (_sinArchivo && !pideDiaDeEntrega(event.text)
       && /\b(?:d[eé]j(?:a|e|en|ar|ármelo|armelo)(?:l[oa]|mel[oa])?|entr[eé]g(?:a|e|en|uen|ar)(?:l[oa]|sel[oa]|mel[oa])?|que\s+(?:lo|la)\s+reciba|lo\s+recibe|lo\s+puede\s+recibir)\s+(?:con\s+|a\s+)?(?:el\s+|la\s+|mi\s+)?(portero|conserje|recepci[oó]n|recepcionista|vigilante|guardi[aá]n|seguridad|mam[aá]|pap[aá]|herman[oa]|espos[oa]|vecin[oa]|hij[oa]|t[ií][oa]|abuel[oa])(?![\p{L}\p{N}])/iu.test(String(event.text ?? ""))
       && !/\b(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|pasado\s+ma[ñn]ana)\b/i.test(String(event.text ?? ""))) {
     const { data: ordP } = await db.from("orders").select("id, estado, amount, currency, shipping")
@@ -917,7 +917,7 @@ async function runEngineInner(
   // quedó igual, saliendo al día siguiente. Reprogramar un reparto no lo puede hacer el bot
   // —es tu ruta—, así que queda anotado en el pedido, se te avisa, y al cliente se le dice
   // lo que de verdad va a pasar.
-  if (event.type === "message" && (pideReprogramar(event.text) || pideDiaDeEntrega(event.text))) {
+  if (_sinArchivo && (pideReprogramar(event.text) || pideDiaDeEntrega(event.text))) {
     const { data: ordR } = await db.from("orders")
       .select("id, estado, shipping")
       .eq("channel_id", channelId).eq("contact_id", contactId)
@@ -978,7 +978,7 @@ async function runEngineInner(
   // un número que nunca iba a llegar. Es el pedido de provincia en su momento más frágil:
   // ya pagó el adelanto y no tiene el paquete. Si la guía está cargada se la da el MOTOR;
   // si no, se le dice la verdad y lo toma una persona, que sí puede conseguirla.
-  if (event.type === "message" && (pideGuia(event.text) || pideClave(event.text))) {
+  if (_sinArchivo && (pideGuia(event.text) || pideClave(event.text))) {
     const { data: ordG } = await db.from("orders")
       .select("id, estado, shipping, amount, currency, order_bumps")
       .eq("channel_id", channelId).eq("contact_id", contactId)
@@ -1045,7 +1045,7 @@ async function runEngineInner(
   // Reclama su vuelto (pagó de más) → el bot lo tranquiliza y te avisa para que
   // hagas la devolución, sin pausar ni traspasar (así el cliente no queda en el
   // aire si no estás). Si está desactivado, sigue el flujo normal (lo ve la IA).
-  if (event.type === "message" && pideVuelto(event.text)) {
+  if (_sinArchivo && pideVuelto(event.text)) {
     if (await manejarVuelto(db, channelId, contactId, event.text ?? "")) return;
   }
 
