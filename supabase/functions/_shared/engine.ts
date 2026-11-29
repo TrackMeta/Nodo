@@ -615,7 +615,11 @@ async function runEngineInner(
   // mandaba el número a quien acababa de decir que ya lo usó (P-pcancelepago-1, 2026-09-18).
   // El pasado tiene su rama justo debajo, que pide la captura.
   const _canceloYa = RE_CANCELE_PASADO.test(limpiaOpt(event.text));
-  if (event.type === "message" && (pideCancelar(event.text) || _dicecancelar) && !_canceloYa && cancelarSignificaPagar(event.text)) {
+  // 📸 (29-nov, Amos Alvarado en el bot de Antonella) Una FOTO con texto debajo («Cancelado») no es un mensaje de texto: el
+  // texto es el pie de la captura. Estas respuestas rápidas («cancelar = pagar») contestaban ANTES de mirar la imagen —«Mándame
+  // la captura del pago»— a quien acababa de mandarla, 4 veces seguidas. Con archivo, sigue al camino de la imagen (validador).
+  const _sinArchivo = event.type === "message" && !(event as any).mediaRef && !["image", "document", "video", "audio", "sticker"].includes(String((event as any).msgType ?? ""));
+  if (_sinArchivo && (pideCancelar(event.text) || _dicecancelar) && !_canceloYa && cancelarSignificaPagar(event.text)) {
     const ordP = await tienePedidoVivo(db, contactId);
     if (ordP && await responderComoPagar(db, channelId, contactId, ordP)) return;
     // Sin pedido o sin métodos configurados: sigue la conversación normal.
@@ -623,7 +627,7 @@ async function runEngineInner(
   // 💵 «te pago el saldo de una vez», «pago todo ahora», «¿cómo pago el saldo?» con el adelanto
   // ya puesto: la IA del flujo contestaba «puedes hacer el pago completo de S/69» —el total, no
   // el saldo de S/49— (D12-psaldoantes, 2026-09-25). Lo que le toca pagar lo sabe el motor.
-  if (event.type === "message" && !_canceloYa && RE_PAGA_SALDO.test(String(event.text ?? ""))) {
+  if (_sinArchivo && !_canceloYa && RE_PAGA_SALDO.test(String(event.text ?? ""))) {
     const ordS = await tienePedidoVivo(db, contactId);
     // ❓ «¿cuánto me falta pagar?» es una PREGUNTA, no «te pago el saldo»: con el paquete todavía acá le
     // salían los datos «para cancelar el saldo de S/49» (F7-psaldo), justo después de que el mensaje
@@ -658,7 +662,7 @@ async function runEngineInner(
   // «cancelé» no es carácter de palabra para el regex, así que `cancelé\b` NO matchea el
   // texto con tilde — solo la versión sin acentos que produce limpiaOpt. Probado: la misma
   // frase daba false en crudo y true en limpio. Es la trampa de siempre con \b y acentos.
-  if (event.type === "message" && RE_CANCELE_PASADO.test(limpiaOpt(event.text)) &&
+  if (_sinArchivo && RE_CANCELE_PASADO.test(limpiaOpt(event.text)) &&
       cancelarSignificaPagar(event.text) && !pideCancelar(event.text)) {
     await logEvent(db, channelId, contactId, "nota", "💸 Dice que ya pagó («cancelé»)",
       String(event.text ?? "").slice(0, 120)).catch(() => {});
@@ -674,7 +678,7 @@ async function runEngineInner(
   // de pago), así que caía al nodo de IA del flujo, que contestaba genérico y escalaba a un
   // humano (medido 2026-09-18 con el pedido en esperando_adelanto). La pregunta que desempata
   // ya existía más abajo; acá se le abre la puerta a la forma más corta.
-  if (event.type === "message" && /^\s*(?:quiero\s+|deseo\s+|necesito\s+)?cancelar(?:lo|la)?\s*[.!?…]*\s*$/i.test(String(event.text ?? ""))) {
+  if (_sinArchivo && /^\s*(?:quiero\s+|deseo\s+|necesito\s+)?cancelar(?:lo|la)?\s*[.!?…]*\s*$/i.test(String(event.text ?? ""))) {
     const ordC = await tienePedidoVivo(db, contactId);
     if (ordC && ["esperando_adelanto", "pendiente", "adelanto_validado", "por_despachar", "en_agencia"].includes(String(ordC.estado ?? ""))) {
       await deliverMessage(db, channelId, contactId,
