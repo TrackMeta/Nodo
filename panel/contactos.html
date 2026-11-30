@@ -538,7 +538,11 @@ function rowEl(c){
   el.querySelector("[data-mas]").onclick=(e)=>{ e.stopPropagation(); const m=el.querySelector(".masmenu"); const ab=m.classList.contains("show"); document.querySelectorAll(".masmenu.show").forEach(x=>x.classList.remove("show")); if(ab) return;
     m.classList.add("show","flot"); const b=e.currentTarget.getBoundingClientRect(), h=m.offsetHeight, w=m.offsetWidth;
     const abajo=b.bottom+6+h<=window.innerHeight-8;
-    m.style.top=(abajo?b.bottom+6:Math.max(8,b.top-6-h))+"px"; m.style.left=Math.max(8,Math.min(b.right-w,window.innerWidth-w-8))+"px"; };
+    const top=abajo?b.bottom+6:Math.max(8,b.top-6-h), left=Math.max(8,Math.min(b.right-w,window.innerWidth-w-8));
+    m.style.top=top+"px"; m.style.left=left+"px";
+    // .wrap lleva un transform (la animación de entrada del cascarón) y con eso «fixed» se mide desde .wrap y no desde la
+    // pantalla: se mide dónde cayó y se corrige la diferencia (sin transform la diferencia es 0).
+    const r=m.getBoundingClientRect(); m.style.top=(top+(top-r.top))+"px"; m.style.left=(left+(left-r.left))+"px"; };
   el.querySelector(".actionscell").onclick=(e)=>e.stopPropagation();
   el.querySelector('[data-a="bot"]').onclick=(e)=>{ e.stopPropagation(); el.querySelector(".masmenu").classList.remove("show"); toggleBot(c); };
   el.querySelector(".ckcell").onclick=(e)=>e.stopPropagation();
