@@ -304,15 +304,22 @@ async function loadData(){
   // 💸 Mensajes que Meta cobra (desde el 1-oct-2026), por origen del contacto. Va aparte y
   // best-effort: no depende de Meta (mide lo que manda el bot) y si falta la migración 0092
   // no debe tumbar la carga del gasto. La tarifa se lee directo de channels (grant 0093).
+  // ⚡ (30-nov, Rodrigo: «¿se puede mejorar el tiempo de carga?») Medido: ~9 s. Todo se pedía EN FILA (esto, luego lo
+  // principal, luego los de prueba, ángulos, productos, cohorte…) y esta consulta sola dejaba esperando a las demás ~5 s.
+  // Ahora TODO lo que no depende de otra cosa se pide de una vez, aquí arriba, y abajo solo se espera su resultado en
+  // el mismo orden de siempre: las cuentas son las mismas, solo que en paralelo.
   st.ventana=null; st.tarifaMsg=null;
-  try{
-    const [{data:vr,error:ve},{data:ch}]=await Promise.all([
-      supa.rpc("gasto_meta_por_origen",{ p_channel_id:cid, p_desde:from, p_hasta:to }),
-      supa.from("channels").select("tarifa_msg_usd").eq("id",cid).maybeSingle(),
-    ]);
-    if(!ve) st.ventana=vr||[];
-    st.tarifaMsg=ch&&Number(ch.tarifa_msg_usd)>0?Number(ch.tarifa_msg_usd):null;
-  }catch(_){ st.ventana=null; }
+  const ventP=Promise.all([
+    supa.rpc("gasto_meta_por_origen",{ p_channel_id:cid, p_desde:from, p_hasta:to }),
+    supa.from("channels").select("tarifa_msg_usd").eq("id",cid).maybeSingle(),
+  ]).then(([{data:vr,error:ve},{data:ch}])=>({ ventana: ve?null:(vr||[]), tarifa: ch&&Number(ch.tarifa_msg_usd)>0?Number(ch.tarifa_msg_usd):null }), ()=>({ ventana:null, tarifa:null }));
+  const pruebaP=pageAll((f,t)=>supa.from("contacts").select("id").eq("channel_id",cid).or("wa_id.eq.webchat-test,source.eq.sim").order("id",{ascending:true}).range(f,t)).catch(()=>({data:null}));
+  const angP=Promise.resolve(supa.from("angulos").select("slug,nombre,ad_ids,product:product_id(tipo,nombre,emoji)").eq("channel_id",cid).order("slug")).catch(()=>({data:null}));
+  const prodP=Promise.resolve(supa.from("products").select("nombre,emoji,tipo,config").eq("channel_id",cid)).catch(()=>({data:null}));
+  const fueraP=adsDeCuentasQuitadas(cid).catch(()=>new Set());
+  const cohP=pageAll((f,t)=>supa.from("contacts").select("id,ad_id,stage,etapa_previa,primera_interaccion,orders(id)")
+      .eq("channel_id",cid).not("ad_id","is",null).or("source.is.null,source.neq.sim").neq("wa_id","webchat-test")
+      .gte("primera_interaccion",ordDesde).lte("primera_interaccion",ordHasta).order("id").range(f,t)).catch((e)=>({data:null,error:e}));
   // 👥 (25-oct) El ALCANCE no se suma por día (son personas distintas): se le pide a Meta el del rango completo, en
   // paralelo con lo demás. Si no se puede (sin token, error de Meta), el alcance sale «—», nunca la suma.
   const alcP=supa.functions.invoke("ads-alcance",{ body:{ channel_id:cid, since:from, until:to } }).then(r=>r.data||null, ()=>null);
@@ -335,6 +342,7 @@ async function loadData(){
     insR=await pageAll((f,t)=>supa.from("ads_insights").select("ad_id,fecha,gasto,impresiones,alcance,clics,clics_wa").eq("channel_id",cid).gte("fecha",from).lte("fecha",to).order("fecha",{ascending:false}).order("ad_id").range(f,t));
   }
   if(insR.error||metaR.error||ordR.error){ st.loaded=true; return; }
+  { const v=await ventP; st.ventana=v.ventana; st.tarifaMsg=v.tarifa; }
   st.adEstado={}; (metaR.data||[]).forEach(m=>{ if(m.estado) st.adEstado[m.ad_id]=m.estado; });   // (0136) activo/pausado en Meta
   // Fuera los pedidos de los contactos de PRUEBA (Probar flujos y simulador): esta pantalla
   // no los excluía en ningún punto, y una tanda de simulaciones con ad_id inflaba las ventas,
@@ -343,7 +351,7 @@ async function loadData(){
     // Paginada: una tanda de simulaciones pasa de 1000 contactos con facilidad, y la lista
     // truncada deja entrar de vuelta justo lo que se quería sacar (ventas de mentira
     // inflando el ROAS del anuncio).
-    const { data:_pr }=await pageAll((f,t)=>supa.from("contacts").select("id").eq("channel_id",cid).or("wa_id.eq.webchat-test,source.eq.sim").order("id",{ascending:true}).range(f,t));
+    const { data:_pr }=await pruebaP;
     if(cid!==st.channelId) return;
     const _ids=new Set((_pr||[]).map(c=>c.id));
     if(_ids.size) ordR.data=(ordR.data||[]).filter(o=>!_ids.has(o.contact_id));
@@ -365,14 +373,14 @@ async function loadData(){
   // (resolverAnguloContacto usa .order("slug").limit(1)). Antes sin .order y con last-write, un
   // ad_id que quedó por error en DOS ángulos se reportaba bajo uno cambiante entre refrescos y
   // distinto del que el cliente realmente vivió.
-  try{ const {data:angs}=await supa.from("angulos").select("slug,nombre,ad_ids,product:product_id(tipo,nombre,emoji)").eq("channel_id",cid).order("slug");
+  try{ const {data:angs}=await angP;
     (angs||[]).forEach(a=>{ const t=a.product?(a.product.tipo==="fisico"?"fisico":"digital"):null;
       (a.ad_ids||[]).forEach(id=>{ const k=String(id); if(!angMap[k]) angMap[k]={slug:a.slug,nombre:a.nombre,tipo:t,prod:a.product?((a.product.emoji?a.product.emoji+" ":"")+(a.product.nombre||"")):null}; }); }); }catch(_){}
   // 🏦 (24-nov, Rodrigo: «explícame esto de sin producto») El BANCO de anuncios del producto (config.ad_bank) también dice de
   // qué producto es un anuncio —es lo que rutea el motor y lo que usa Inicio—. Antes solo contaban los ángulos o las ventas:
   // un anuncio asignado pero sin ventas todavía salía «— sin producto —» (Anuncio 1 de Antonella).
   const bankMap={};
-  try{ const {data:prB}=await supa.from("products").select("nombre,emoji,tipo,config").eq("channel_id",cid);
+  try{ const {data:prB}=await prodP;
     (prB||[]).forEach(p=>{ const nm=(p.emoji?p.emoji+" ":"")+(p.nombre||""), t=p.tipo==="fisico"?"fisico":"digital";
       ((p.config&&p.config.ad_bank)||[]).forEach(id=>{ const k=String(id); if(!bankMap[k]) bankMap[k]={prod:nm,tipo:t}; }); }); }catch(_){}
   const byAd={};
@@ -387,7 +395,7 @@ async function loadData(){
   // (31-oct) Cada día de gasto con el cambio de SU día (cambio.js → gastoAdsEn), igual que las ventas y que Inicio:
   // antes un solo factor para todo el rango, el de hoy.
   const _ads=await gastoAdsEn(metaR.data||[], CUR, USD_RATE);
-  const _adsFuera=await adsDeCuentasQuitadas(cid);   // cuentas publicitarias ya quitadas de este bot
+  const _adsFuera=await fueraP;   // cuentas publicitarias ya quitadas de este bot
   (insR.data||[]).filter(i=>!_adsFuera.has(String(i.ad_id))).forEach(i=>{ const row=getRow(i.ad_id); const g=_ads.gastoEn(i), im=+i.impresiones||0; row.gasto+=g; row.impr+=im; row.clicsAll+=+i.clics||0; row.clicsWA+=+i.clics_wa||0; const d=day(row,i.fecha); d.gasto+=g; d.impr+=im; d.clicsAll+=+i.clics||0; d.clicsWA+=+i.clics_wa||0;
     if(i.alcance!=null) d.alcance=(d.alcance||0)+(+i.alcance||0);   // alcance de UN anuncio en UN día: exacto
     // (25-oct) CTR y CPC con los clics en el ENLACE (como el Administrador de anuncios), solo de los días que ya lo traen
@@ -420,9 +428,7 @@ async function loadData(){
   // Cohorte = los contactos que LLEGARON por ese anuncio en el periodo (primera_interaccion), con la etapa que tienen
   // hoy y las mismas escaleras que el Embudo (acumulado; los perdidos solo cuentan como chat).
   try{
-    const { data:cs, error:ce }=await pageAll((f,t)=>supa.from("contacts").select("id,ad_id,stage,etapa_previa,primera_interaccion,orders(id)")
-      .eq("channel_id",cid).not("ad_id","is",null).or("source.is.null,source.neq.sim").neq("wa_id","webchat-test")
-      .gte("primera_interaccion",ordDesde).lte("primera_interaccion",ordHasta).order("id").range(f,t));
+    const { data:cs, error:ce }=await cohP;
     if(!ce) (cs||[]).forEach(c=>{ const a=String(c.ad_id||""); if(!a || _adsFuera.has(a)) return; const row=getRow(a); const s=c.stage||"nuevo";
       const dc=c.primera_interaccion?day(row,ymdLima(c.primera_interaccion)):null;   // el día en que llegó
       const both=(k)=>{ row[k]++; if(dc) dc[k]++; };
@@ -441,10 +447,9 @@ async function loadData(){
   try{
     const ids=[...new Set(_ventas.map(v=>v.contact_id).filter(Boolean))];
     const subs={};
-    for(let i=0;i<ids.length;i+=150){
-      const { data:ss }=await supa.from("sequence_subscriptions").select("contact_id,suscrito_at,paso_actual").in("contact_id",ids.slice(i,i+150)).gte("paso_actual",1);
-      (ss||[]).forEach(s=>{ (subs[s.contact_id]||(subs[s.contact_id]=[])).push(s); });
-    }
+    const _tandas=[]; for(let i=0;i<ids.length;i+=150) _tandas.push(ids.slice(i,i+150));   // las tandas, a la vez
+    const _res=await Promise.all(_tandas.map(t=>supa.from("sequence_subscriptions").select("contact_id,suscrito_at,paso_actual").in("contact_id",t).gte("paso_actual",1)));
+    _res.forEach(({data:ss})=>{ (ss||[]).forEach(s=>{ (subs[s.contact_id]||(subs[s.contact_id]=[])).push(s); }); });
     _ventas.forEach(v=>{ if((subs[v.contact_id]||[]).some(s=>!s.suscrito_at || !v.at || new Date(s.suscrito_at)<new Date(v.at))) { v.row.vRemarketing++; if(v.d) v.d.vRemarketing++; } });
   }catch(_){ /* sin suscripciones legibles → todas cuentan como directas */ }
   // ganancia neta = margen − gasto de ads. Si alguna venta física no tiene margen (falta costo o

@@ -146,6 +146,7 @@
   .masw{position:relative}
   .masmenu{position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:200px;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 14px 36px rgba(0,0,0,.25);padding:6px;display:none}
   .masmenu.show{display:block}
+  .masmenu.flot{position:fixed;right:auto;z-index:300}
   .masmenu .btn,.masmenu button{display:flex;align-items:center;gap:10px;width:100%;justify-content:flex-start;border:none;background:none;color:var(--text);font:inherit;font-size:13px;padding:8px 10px;border-radius:8px;cursor:pointer;height:auto}
   .masmenu .btn:hover,.masmenu button:hover{background:var(--surface-2)} .masmenu svg{width:15px;height:15px;color:var(--muted)}
   .masmenu .dang:hover{color:var(--red)}
@@ -281,6 +282,9 @@ async function boot(){
   $("vistaSel").addEventListener("change", e=>{ f.vista=e.target.value||"all"; st.visible=120; render(); });
   $("masBtn").onclick=(e)=>{ e.stopPropagation(); $("masMenu").classList.toggle("show"); };
   document.addEventListener("click",(e)=>{ if(!e.target.closest(".masw")) document.querySelectorAll(".masmenu.show").forEach(m=>m.classList.remove("show")); });
+  // El menú de fila flota fijo en pantalla: si la lista se mueve, se cierra (si no, quedaría suelto lejos de su fila).
+  const _cierraFlot=(e)=>{ if(e && e.target && e.target.closest && e.target.closest(".masmenu")) return; document.querySelectorAll(".masmenu.flot.show").forEach(m=>m.classList.remove("show")); };
+  document.addEventListener("scroll",_cierraFlot,true); window.addEventListener("resize",()=>_cierraFlot());
   $("fSort").addEventListener("change", e=>{ f.sort=e.target.value; render(); });
   $("filtBtn").onclick=()=>$("filters").classList.toggle("show");
   $("fClear").onclick=clearFilters;
@@ -528,7 +532,13 @@ function rowEl(c){
   rowck.onchange=()=>{ rowck.checked?st.sel.add(c.id):st.sel.delete(c.id); render(); };
   // Toggle del bot.
   const pz=el.querySelector(".pill.pausa"); if(pz) pz.onclick=(e)=>{ e.stopPropagation(); toggleBot(c); };
-  el.querySelector("[data-mas]").onclick=(e)=>{ e.stopPropagation(); const m=el.querySelector(".masmenu"); const ab=m.classList.contains("show"); document.querySelectorAll(".masmenu.show").forEach(x=>x.classList.remove("show")); if(!ab) m.classList.add("show"); };
+  // (30-nov, Rodrigo: «cuando le hago clic a los 3 puntos desaparece el cuadro») La tabla recorta lo que se sale de su
+  // borde (overflow:hidden por las esquinas redondas): en las últimas filas el menú quedaba tapado. Ahora flota sobre la
+  // página, pegado al botón, y si abajo no entra se abre hacia arriba.
+  el.querySelector("[data-mas]").onclick=(e)=>{ e.stopPropagation(); const m=el.querySelector(".masmenu"); const ab=m.classList.contains("show"); document.querySelectorAll(".masmenu.show").forEach(x=>x.classList.remove("show")); if(ab) return;
+    m.classList.add("show","flot"); const b=e.currentTarget.getBoundingClientRect(), h=m.offsetHeight, w=m.offsetWidth;
+    const abajo=b.bottom+6+h<=window.innerHeight-8;
+    m.style.top=(abajo?b.bottom+6:Math.max(8,b.top-6-h))+"px"; m.style.left=Math.max(8,Math.min(b.right-w,window.innerWidth-w-8))+"px"; };
   el.querySelector(".actionscell").onclick=(e)=>e.stopPropagation();
   el.querySelector('[data-a="bot"]').onclick=(e)=>{ e.stopPropagation(); el.querySelector(".masmenu").classList.remove("show"); toggleBot(c); };
   el.querySelector(".ckcell").onclick=(e)=>e.stopPropagation();
