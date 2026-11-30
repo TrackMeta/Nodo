@@ -97,7 +97,6 @@
   .out-m .meta{text-align:right;color:var(--bubble-out-meta,#6f92c8)}
   .msg img,.msg video{max-width:230px;border-radius:10px;display:block} .msg audio{max-width:230px}
   .msg .transcript{margin-top:6px;font-size:12.5px;font-style:italic;opacity:.9;border-left:2px solid var(--brand);padding-left:8px;line-height:1.45}
-  .msg a.file{color:inherit;text-decoration:underline;display:inline-flex;gap:6px;align-items:center}
   /* Los botones cuelgan de la burbuja que los envió: mismo lado que ella (los
      manda el bot, así que van a la DERECHA) y apilados justo debajo, como en
      WhatsApp. Antes quedaban sueltos a la izquierda, como si los hubiera
@@ -363,6 +362,7 @@ import { supa, mountShell, toast, icon, confirmDialog, askChoice, askText, waFmt
 import { waScreenHtml, waBubbles, seqBrand } from "./seq-editor.js?v=26";
 import * as O from "./orders.js";
 import { getTZ } from "./date-range.js";
+import { tarjetaArchivo } from "./archivo-tarjeta.js?v=1";
 import { esCampoInterno, esValorPresentable, wireMemoriaChips, origenLabel, latestOrder, remitenteDe, pedidoResumenHtml, printRotulo, openEditarPedido, injectExtrasCss, sec, copilotoEtapa, copilotoCardHtml, wireCopiloto, stagePickerHtml } from "./contact-extras.js";
 injectExtrasCss();
 const $=(id)=>document.getElementById(id);
@@ -609,7 +609,7 @@ function mediaHtml(m){ if(m.type==="location") return ubiHtml(m);
   if(m.type==="image"||m.type==="sticker") return `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" loading="lazy" decoding="async"/></a>${cap}`;
   if(m.type==="audio") return `<audio controls preload="metadata" src="${u}"></audio>${cap}`;
   if(m.type==="video") return `<video controls preload="metadata" playsinline src="${u}"></video>${cap}`;
-  return `<a class="file" href="${u}" target="_blank" rel="noopener" download="${esc(m.content?.filename||"archivo")}">${icon("file")} ${esc(m.content?.filename||"archivo")}</a>${cap}`; }
+  return tarjetaArchivo({ url: safeUrl(url), filename: m.content?.filename, mime: m.content?.mime, size: m.content?.size }) + cap; }
 
 // ── Enviar ──
 // El compositor crece con el texto y vuelve a su alto al vaciarse (el tope lo pone

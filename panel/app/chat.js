@@ -4,6 +4,7 @@ import { A, $, $$, esc, ic, on, emit, supa, callFn, invoke, avatar, quienDe, who
 import { CHATS } from "./chats.js";
 import { copilotoEtapa, MEDIA_LABEL } from "./comun.js";
 import { waFmt } from "../shell.js";
+import { tarjetaArchivo } from "../archivo-tarjeta.js";
 
 const C = { cid: null, contacto: null, conv: null, msgs: [], orden: null, agentes: new Map(), ventana: true, okManual: new Set(), qr: [], qrCh: null, tmp: 0, vista: "chat", evs: [], borradores: {} };
 export const CHAT = C;
@@ -177,7 +178,7 @@ function burbuja(m, nueva) {
   else if (t === "image" || t === "sticker") cuerpo += `<img class="media" src="${esc(k.media_url)}" data-ver="${esc(k.media_url)}" alt="" loading="lazy">`;
   else if (t === "video") cuerpo += `<video class="media" src="${esc(k.media_url)}" controls preload="metadata" playsinline></video>${peso ? `<div class="mmeta">${ic("video")} Video · ${peso}</div>` : ""}`;
   else if (t === "audio") cuerpo += `<div class="aud" data-src="${esc(k.media_url)}"><button type="button" class="play" aria-label="Reproducir">${ic("play")}</button><span class="bar"><i></i></span><span class="dur num">0:00</span></div>`;
-  else if (t === "document") cuerpo += `<a class="doc" href="${esc(k.media_url)}" target="_blank" rel="noopener">${ic("file")}<span>${esc(k.filename || "Archivo")}</span>${peso ? `<small class="fsz">${peso}</small>` : ""}</a>`;
+  else if (t === "document") cuerpo += `<div class="docw">${tarjetaArchivo({ url: k.media_url, filename: k.filename, mime: k.mime, size: k.size })}</div>`;
   else if (t === "location") cuerpo += ubiHtml(k);
   else if (t === "template") cuerpo += `<div class="tplh">${ic("message")} Plantilla${k.template ? " · " + esc(k.template) : ""}</div>`;
   if (k.raw_type === "contacts") cuerpo += tarjetaContacto(k);

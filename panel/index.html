@@ -486,7 +486,6 @@ try{ if(/\/panel\/?$/.test(location.pathname) && !location.search && !location.h
   .msg .mmeta{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);margin-top:4px;white-space:normal}
   .msg .mmeta .ico{width:13px;height:13px;flex:none}
   .msg img.stk{max-width:140px;background:transparent}
-  .msg a.file .fsz{margin-left:6px;font-size:11.5px;color:var(--muted)}
   /* Tarjeta de contacto compartido, con el aspecto de WhatsApp: avatar, nombre, número y
      acciones apiladas (Mensaje / Copiar número). */
   .msg .ccard{min-width:230px;max-width:280px;border-radius:12px;overflow:hidden;background:var(--surface-2);border:1px solid var(--border)}
@@ -510,7 +509,6 @@ try{ if(/\/panel\/?$/.test(location.pathname) && !location.search && !location.h
   .msg .mfail{margin-top:6px;font-size:12px;line-height:1.4;color:var(--red);display:flex;gap:6px;align-items:flex-start;border-top:1px dashed var(--red-bg);padding-top:5px}
   .msg .mfail svg{width:13px;height:13px;flex:none;margin-top:2px}
   .msg .transcript{margin-top:6px;font-size:12.5px;font-style:italic;opacity:.9;border-left:2px solid var(--brand);padding-left:8px;line-height:1.45}
-  .msg a.file{color:inherit;text-decoration:underline;display:inline-flex;gap:6px;align-items:center}
   .empty{flex:1;display:flex;align-items:center;justify-content:center;color:var(--faint);flex-direction:column;gap:8px}
   .testbtn{background:var(--brand-bg);color:var(--brand);border:1px solid var(--border);border-radius:10px;height:36px;padding:0 12px;font-size:13px;font-weight:600;white-space:nowrap}
   .testbtn:hover{border-color:var(--brand)}
@@ -908,6 +906,7 @@ import { mountDateRange, computePreset, rangeLabel, ymd, ymdTZ as ymdLima, getTZ
 import * as O from "./orders.js";
 import { esCampoInterno, esValorPresentable, wireMemoriaChips, origenLabel, latestOrder, remitenteDe, pedidoResumenHtml, printRotulo, openEditarPedido, openVentaManual, ventaChipsHtml, openMetaDetalle, injectExtrasCss, sec, copilotoEtapa, copilotoCardHtml, wireCopiloto, EMBUDO_STAGES, stagePickerHtml } from "./contact-extras.js";
 import { norm, pageAll, enTrozos, conRegion, ventanaAnuncio, FEP_DIAS } from "./shell.js";
+import { tarjetaArchivo } from "./archivo-tarjeta.js?v=1";
 injectExtrasCss();
 
 // La hora de cada mensaje, en la zona del NEGOCIO (Ajustes), no en Lima fija. Se resuelve al
@@ -2759,8 +2758,7 @@ function mediaHtml(m){
   if(m.type==="sticker") return `<img data-light="${u}" data-lk="image" src="${u}" alt="" loading="lazy" decoding="async" class="stk" style="cursor:zoom-in"/>${cap}`;
   if(m.type==="audio") return `<audio controls preload="metadata" src="${u}"></audio>${size?`<div class="mmeta">${icon("mic")} Nota de voz · ${size}</div>`:""}${cap}`;
   if(m.type==="video") return `<video controls preload="metadata" playsinline src="${u}"></video>${size?`<div class="mmeta">${icon("video")} Video · ${size}</div>`:""}${cap}`;
-  const fn = esc(m.content?.filename||"archivo");
-  return `<a class="file" href="${u}" target="_blank" rel="noopener" download="${fn}" title="Descargar">${icon("file")} <span class="fn">${fn}</span>${size?`<span class="fsz">${size}</span>`:""}</a>${cap}`;
+  return tarjetaArchivo({ url: safeUrl(url), filename: m.content?.filename, mime: m.content?.mime, size: m.content?.size }) + cap;
 }
 
 // Visor de multimedia (lightbox): las imágenes/videos abren en una ventana dentro
