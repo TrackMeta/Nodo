@@ -401,9 +401,6 @@ async function loadData(){
     // (25-oct) CTR y CPC con los clics en el ENLACE (como el Administrador de anuncios), solo de los días que ya lo traen
     // (clics_link null = día sincronizado antes del cambio). `clics` de Meta son TODOS (likes, perfil, «ver más»…).
     if(i.clics_link!=null){ const cl=+i.clics_link||0; row.clics+=cl; row.imprLink+=im; row.gastoLink+=g; d.clics=(d.clics||0)+cl; d.imprLink+=im; d.gastoLink+=g; } });
-  const _alc=await alcP;
-  if(_alc && _alc.ads) Object.values(byAd).forEach(row=>{ const v=_alc.ads[String(row.ad_id)]; row.alcance=v==null?null:Number(v); });
-  st.alcanceTotal=_alc && _alc.total!=null ? Number(_alc.total) : null;
   const _adCnt={}, _ventas=[];
   (ordR.data||[]).forEach(o=>{ const a=o.shipping&&o.shipping.ad_id; if(!a) return; (_adCnt[a]||(_adCnt[a]={fisico:0,digital:0}))[O.esFisico(o)?"fisico":"digital"]++; });
   (ordR.data||[]).forEach(o=>{ const adId=o.shipping&&o.shipping.ad_id; if(!adId) return; const row=getRow(adId); const e=O.EST[o.estado]||{}; const esConf=!!e.venta && !e.perdido; const esVenta=e.cobro==="todo"; const tot=O.total(o); const cant=((o.product&&o.product.product_versions)||[]).find(v=>v.id===o.version_id)?.cantidad??1; const mg=O.margen(o,o.product,cant); const f=o.created_at?ymdLima(o.created_at):""; const d=day(row,f);
@@ -463,6 +460,17 @@ async function loadData(){
   Object.values(byAd).forEach(row=>{ if(!row.tag){ const a=angMap[String(row.ad_id)]; if(a&&a.tipo) row.tag=a.tipo; } });
   if(gen!==st.loadGen) return; // otra carga (otro bot/cuenta) la reemplazó
   st.rows=Object.values(byAd); st.loaded=true;
+  // ⚡ (30-nov) El ALCANCE se le pide a Meta y tarda ~2 s: la tabla ya no lo espera. Llega después y se completa solo;
+  // solo se repinta si la columna Alcance o Frecuencia está a la vista (y no estás dentro de un anuncio), para no
+  // cerrarte un menú abierto por un dato que no estás mirando. Mientras no llega, esas celdas dicen «…».
+  st.alcanceTotal=null; st.alcanceCargando=true;
+  alcP.then((_alc)=>{
+    if(gen!==st.loadGen) return;
+    if(_alc && _alc.ads) st.rows.forEach(row=>{ const v=_alc.ads[String(row.ad_id)]; row.alcance=v==null?null:Number(v); });
+    st.alcanceTotal=_alc && _alc.total!=null ? Number(_alc.total) : null;
+    st.alcanceCargando=false;
+    if(st.sel==null && (st.cols.has("alcance")||st.cols.has("frec"))) render();
+  });
   // Si el gasto SÍ se pudo convertir, no hay desajuste que avisar: las cifras ya están
   // todas en la moneda del negocio. El banner solo debe salir cuando queda crudo.
   st.adsConvertido = _ads.convirtio && !_ads.aviso;
@@ -523,8 +531,8 @@ const ROBOT=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-w
 const COLS=[
   {k:"gasto",  l:"Gasto",         g:"Inversión", fix:true,  cell:m=>`<td class="num money">${money(m.gasto)}</td>`},   // (23-nov, Rodrigo) con céntimos: «S/ 3» eran S/ 2.56
   {k:"impr",   l:"Impresiones",   g:"Entrega",   cell:m=>`<td class="num">${nf(m.impr)}</td>`},
-  {k:"alcance",l:"Alcance",       g:"Entrega",   t:"Personas distintas que lo vieron en el periodo (lo pide a Meta para el rango completo). En un grupo de anuncios no se suma: «—»", cell:m=>`<td class="num">${oDash(m.alcance,nf)}</td>`},
-  {k:"frec",   l:"Frecuencia",    g:"Entrega",   cell:m=>`<td class="num">${oDash(m.frec,v=>nf(v,2))}</td>`},
+  {k:"alcance",l:"Alcance",       g:"Entrega",   t:"Personas distintas que lo vieron en el periodo (lo pide a Meta para el rango completo). En un grupo de anuncios no se suma: «—»", cell:m=>`<td class="num">${m.alcance==null&&st.alcanceCargando?"…":oDash(m.alcance,nf)}</td>`},
+  {k:"frec",   l:"Frecuencia",    g:"Entrega",   cell:m=>`<td class="num">${m.frec==null&&st.alcanceCargando?"…":oDash(m.frec,v=>nf(v,2))}</td>`},
   {k:"clics",  l:"Clics en el enlace", h:"Clics", g:"Entrega", t:"Los que tocaron el botón del anuncio (como el Administrador de anuncios)", cell:m=>`<td class="num">${oDash(m.clics,nf)}</td>`},
   {k:"ctr",    l:"CTR",           g:"Entrega",   t:"Clics en el enlace ÷ impresiones: el CTR que muestra Meta por defecto", cell:m=>`<td class="num">${oDash(m.ctr,pct)}</td>`},
   {k:"clicsAll",l:"Clics (todos)", g:"Entrega",  t:"TODOS los clics: likes, comentarios, perfil, «ver más», agrandar el video", cell:m=>`<td class="num">${nf(m.clicsAll)}</td>`},
