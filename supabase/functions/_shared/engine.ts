@@ -12974,7 +12974,7 @@ async function crearPedido(db: SupabaseClient, run: Run, a: any, ctx: any) {
       if (esFis && ((c as any)?.wa_id === "webchat-test" || (c as any)?.source === "sim")) {
         esFis = false;
         await logEvent(db, run.channel_id, run.contact_id, "nota", "🧪 Contacto de prueba: no toca el stock",
-          "Las ventas de Probar flujos y del simulador no descuentan inventario").catch(() => {});
+          "Las ventas de Probar y del simulador no descuentan inventario").catch(() => {});
       }
       if (esFis) {
         const mov: Array<{ product_id: string; key: string; unidades: number }> = [];

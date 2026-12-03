@@ -426,7 +426,7 @@ const NAV_GROUPS = [
   { key:"auto", sec:"Automatización", items:[
     { id:"palabras",    label:"Palabras clave",       href:"palabras-clave.html", icon:"palabras" },
     { id:"plantillas",  label:"Plantillas",           href:"plantillas.html", icon:"plantillas" },
-    { id:"probar",      label:"Probar flujos",        href:"probar.html",     icon:"probar" },
+    { id:"probar",      label:"Probar",               href:"probar.html",     icon:"probar" },
     { id:"etiquetas",   label:"Etiquetas",            href:"etiquetas.html",  icon:"etiquetas" },
   ]},
   // Avanzado: herramientas de poder que el dueño casi nunca toca. El editor visual
