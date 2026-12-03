@@ -15,10 +15,14 @@ const ESTADO_F = [["sinResp", "Sin responder"], ["seg", "Seguimiento", "clock"],
 
 export function init() {
   on("bot", () => { F = vacio(); Q = ""; $("#q").value = ""; MODO = "bot"; L.convs = []; L.buscados = []; cargar(); });
-  on("conv", () => cargarPronto());
-  on("msg:ins", () => cargarPronto());
+  // ⚡ (3-dic) Solo el chat que cambió, no la lista entera (ver refrescarPronto).
+  on("conv", (r) => refrescarPronto(r && r.contact_id));
+  on("msg:ins", (m) => refrescarPronto(m && m.contact_id));
+  on("orden", (o) => { const id = o && o.contact_id; if (id && L.convs.some((x) => x.contact_id === id)) refrescarPronto(id); });
   on("contacto", (c) => { const cv = L.convs.find((x) => x.contact_id === c.id); if (cv) { Object.assign(cv.contact, c); pintar(); } });
-  on("resync", () => cargar());
+  // Al volver a la app (alVolver) la lista ya está al día si la conexión siguió viva: completa solo si la última tiene más
+  // de 5 min. Tras una reconexión (sin alVolver) sí siempre: los avisos perdidos no vuelven.
+  on("resync", (x) => { if (x && x.alVolver && L.ultimaTodo && Date.now() - L.ultimaTodo < 5 * 60_000) return; cargar(); });
   on("bloqueo", ({ id, bloqueado }) => { const cv = L.convs.find((x) => x.contact_id === id) || L.buscados.find((x) => x.contact_id === id); if (cv) cv.contact.bloqueado = bloqueado; if (bloqueado) L.convs = L.convs.filter((x) => x.contact_id !== id); else cargarPronto(); pintar(); });
   on("refrescarChats", () => pintar());
   on("verHumano", () => { MODO = "humano"; pintar(); });
@@ -40,6 +44,8 @@ export function init() {
 }
 
 // ── Carga (loadConversations de la Bandeja) ──
+// Columnas de un chat (la carga completa y la de un solo chat piden lo mismo).
+const SEL = "contact_id,no_leidos,updated_at,expira_at,requiere_humano,archivada,contact:contacts(id,nombre,wa_id,last_input,bot_activo,stage,source,fep_hasta,product_id,ultima_imagen_at,product:products(emoji),contact_tags(tag_id),bloqueado)";
 let _tc = null;
 function cargarPronto() { clearTimeout(_tc); _tc = setTimeout(cargar, 450); }
 // ⚡ Los últimos chats quedan guardados en el celular (por usuario y bot): al abrir la app se ven al toque y la
@@ -52,13 +58,13 @@ function guardarChats() {
 }
 export async function cargar() {
   const ch = A.ch; if (!ch || L.cargando) { if (L.cargando) cargarPronto(); return; }
-  L.cargando = true;
+  L.cargando = true; L.ultimaTodo = Date.now();
   if (!L.convs.length) {
     const g = leerChatsGuardados();
     if (g && g.convs.length) { L.convs = g.convs; L.tags = g.tags || []; L.prods = g.prods || []; pintar(); }
     else $("#chatlist").innerHTML = `<div class="cargando">Cargando chats…</div>`;
   }
-  const sel = "contact_id,no_leidos,updated_at,expira_at,requiere_humano,archivada,contact:contacts(id,nombre,wa_id,last_input,bot_activo,stage,source,fep_hasta,product_id,ultima_imagen_at,product:products(emoji),contact_tags(tag_id),bloqueado)";
+  const sel = SEL;
   try {
     const [r, tg, pr] = await Promise.all([
       supa.from("conversations").select(sel).eq("channel_id", ch).order("updated_at", { ascending: false }).limit(1000),
@@ -85,6 +91,54 @@ export async function cargar() {
     console.error(e);
     if (!L.convs.length) $("#chatlist").innerHTML = `<div class="empty"><b>${ic("alert")}</b>No se pudieron cargar los chats.<br>${esc(e.message || e)}</div>`;
   } finally { L.cargando = false; }
+}
+// ⚡ (3-dic, egress de Supabase) Antes cada mensaje que entraba o salía en cualquier chat volvía a bajar los 1.000 chats
+// (y después sus pedidos para recompra / entrega / Meta). Ahora se baja SOLO el chat que cambió y se mete en su lugar.
+// La lista entera se vuelve a pedir al abrir la app, al cambiar de bot, al reconectar («resync») y, como red, si la
+// última carga completa tiene más de 15 min.
+const pend = new Set();
+let _tr = null;
+function refrescarPronto(id) {
+  if (!id) { cargarPronto(); return; }
+  pend.add(id); clearTimeout(_tr); _tr = setTimeout(() => { const v = [...pend]; pend.clear(); refrescar(v); }, 450);
+}
+async function refrescar(ids) {
+  const ch = A.ch; if (!ch || !ids.length) return;
+  if (L.cargando) { ids.forEach((i) => pend.add(i)); clearTimeout(_tr); _tr = setTimeout(() => { const v = [...pend]; pend.clear(); refrescar(v); }, 800); return; }
+  if (!L.convs.length || ids.length > 150 || !L.ultimaTodo || Date.now() - L.ultimaTodo > 15 * 60_000) { cargar(); return; }
+  try {
+    const { data, error } = await supa.from("conversations").select(SEL).eq("channel_id", ch).in("contact_id", ids);
+    if (error) throw error;
+    const vivos = (data || []).filter((c) => c.contact && !c.contact.bloqueado && !esPrueba(c.contact));
+    const idsC = vivos.map((c) => c.contact_id);
+    const rec = new Set(), ent = new Map(), meta = new Set();
+    const comprados = vivos.filter((c) => c.contact.stage === "comprado").map((c) => c.contact_id);
+    if (comprados.length) {
+      const { data: ro } = await supa.from("orders").select("contact_id").eq("channel_id", ch).in("estado", RECOMPRA_ESTADOS).in("contact_id", comprados);
+      (ro || []).forEach((o) => rec.add(o.contact_id));
+    }
+    if (idsC.length) {
+      const { data: eo } = await supa.from("orders").select("contact_id,estado,shipping,created_at").eq("channel_id", ch).in("estado", ENTREGA_PROV.flatMap((g) => g.estados)).in("contact_id", idsC).order("created_at", { ascending: false }).order("id");
+      (eo || []).forEach((o) => { if ((o.shipping || {}).zona === "provincia" && !ent.has(o.contact_id)) ent.set(o.contact_id, ENTREGA_ESTADO_K[o.estado]); });
+      const desde = new Date(Date.now() - 90 * 864e5).toISOString();
+      const { data: vs } = await supa.from("orders").select("id,contact_id,shipping").eq("channel_id", ch).in("estado", ["confirmada", "entregado_cobrado", "recogido", "saldo_pagado"]).gte("created_at", desde).in("contact_id", idsC);
+      const conClid = (vs || []).filter((o) => (o.shipping || {}).ctwa_clid);
+      if (conClid.length) {
+        const { data: ce } = await supa.from("capi_events").select("order_id").eq("event_name", "Purchase").eq("estado", "enviado").in("order_id", conClid.map((o) => o.id));
+        const env = new Set((ce || []).map((x) => x.order_id));
+        conClid.forEach((o) => { if (!env.has(o.id)) meta.add(o.contact_id); });
+      }
+    }
+    if (ch !== A.ch || L.cargando) { ids.forEach((i) => pend.add(i)); refrescarPronto(ids[0]); return; }
+    const pedidos = new Set(ids);
+    L.convs = L.convs.filter((c) => !pedidos.has(c.contact_id)).concat(vivos);
+    L.convs.sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
+    for (const id of ids) { L.recompra.delete(id); L.entrega.delete(id); L.meta.delete(id); }
+    rec.forEach((id) => L.recompra.add(id)); ent.forEach((g, id) => L.entrega.set(id, g)); meta.forEach((id) => L.meta.add(id));
+    pintar();
+    emit("convs", L.convs);
+    guardarChats();
+  } catch (e) { console.warn("refresco de un chat", e); cargarPronto(); }
 }
 const todo = async (mk) => (await pageAll(mk)).data || [];
 async function extras(ch) {

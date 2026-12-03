@@ -992,7 +992,7 @@ async function boot() {
   shell.onLeave?.(() => {
     if (state.rt) { supa.removeChannel(state.rt); state.rt = null; }
     window.__inboxResync = null; // los listeners persistentes de online/visibilitychange no deben correr fuera de la Bandeja
-    clearInterval(winTimer);
+    clearInterval(winTimer); clearInterval(redTimer); clearTimeout(chatsTimer);
     document.removeEventListener("click", onDocClickComposer);
     document.removeEventListener("click", onDocClickActions);
     document.removeEventListener("click", onDocClickLightbox);
@@ -1065,9 +1065,17 @@ const esRecompra = (c)=> !!c && c.stage==="comprado" && !!state.recompraSet && s
 const esDeAnuncio = (c)=> c?.source==="ad";
 const esOrganico = (c)=> !!c && c.source!=="ad" && c.source!=="sim";
 const CONVS_TOPE = 5000;   // chats que carga la Bandeja (los filtros y contadores trabajan sobre lo cargado)
+// Columnas de un chat de la lista (la carga completa y la de un solo chat piden LO MISMO).
+const selConv = (p)=> `contact_id,no_leidos,updated_at,expira_at,window_type,requiere_humano,archivada,contact:contacts(id,nombre,wa_id,last_input,bot_activo,stage,source,ad_id,fep_hasta${p?",product_id,ultima_imagen_at,product:products(emoji),contact_tags(tag_id),bloqueado":""})`;
+// (3-dic) La carga COMPLETA marca que está en curso: un refresco de un solo chat que llega mientras tanto espera a que
+// termine (si no, la carga completa —tomada antes— lo pisaría con datos más viejos).
 async function loadConversations() {
+  state.cargandoTodo = true; state.ultimaCargaTodo = Date.now();
+  try { await loadConversationsTodo(); } finally { state.cargandoTodo = false; }
+}
+async function loadConversationsTodo() {
   const gen=(state.loadGen=(state.loadGen||0)+1); // anti-carrera al cambiar de bot
-  const sel = (p)=> `contact_id,no_leidos,updated_at,expira_at,window_type,requiere_humano,archivada,contact:contacts(id,nombre,wa_id,last_input,bot_activo,stage,source,ad_id,fep_hasta${p?",product_id,ultima_imagen_at,product:products(emoji),contact_tags(tag_id),bloqueado":""})`;
+  const sel = selConv;
   // 1000 y no 200: los filtros («Requiere humano», fechas, archivados) y sus contadores trabajan sobre
   // lo cargado, y con más de 200 chats los que esperaban desde hace días simplemente no aparecían
   // (el Dashboard, que cuenta en la base, decía 37 y el filtro 12). Lo que sigue va por trozos.
@@ -3419,6 +3427,79 @@ function loadConversationsSoon() {
   const espera = Math.max(0, Math.min(400, convReloadFirst + 2500 - ahora));
   convReloadTimer = setTimeout(() => { convReloadFirst = 0; loadConversations(); }, espera);
 }
+// ⚡ (3-dic, Rodrigo: «se puede reducir aún más el egress y log?» → «hazlo todo bien hecho») ANTES, cada mensaje que
+// entraba o salía en CUALQUIER chat volvía a bajar la lista ENTERA: 2.022 chats de Prime (~1,4 MB) más los pedidos con
+// sus datos de envío para el dorado de recompra, el filtro de entrega y «Falta enviar a Meta» — ~100 veces al día con la
+// Bandeja abierta, lo más pesado del egress de Supabase. Ahora se baja SOLO el chat que cambió (y sus pedidos) y se
+// mete en la lista en su lugar. La carga completa queda para abrir la Bandeja, cambiar de bot, volver tras una caída de
+// la conexión o una pestaña oculta más de 5 min, y como red cada 15 min con la pestaña a la vista.
+const chatsPend = new Set();
+let chatsTimer = null, chatsFirst = 0;
+function refrescarChatSoon(cid) {
+  if (!cid) { loadConversationsSoon(); return; }
+  chatsPend.add(cid);
+  clearTimeout(chatsTimer);
+  const ahora = Date.now();
+  if (!chatsFirst) chatsFirst = ahora;
+  const espera = Math.max(0, Math.min(400, chatsFirst + 2500 - ahora));   // mismo freno que la carga completa
+  chatsTimer = setTimeout(() => { chatsFirst = 0; const ids = [...chatsPend]; chatsPend.clear(); refrescarChats(ids); }, espera);
+}
+async function refrescarChats(ids) {
+  if (!ids.length) return;
+  // Sin lista todavía, o una tanda enorme (una campaña saliendo): la carga completa es lo justo.
+  if (!Array.isArray(state.convs) || ids.length > 150) { loadConversationsSoon(); return; }
+  // Hay una carga completa en curso: se espera a que termine y se refrescan después (ver loadConversations).
+  if (state.cargandoTodo) { ids.forEach((i) => chatsPend.add(i)); clearTimeout(chatsTimer); chatsTimer = setTimeout(() => { const v = [...chatsPend]; chatsPend.clear(); refrescarChats(v); }, 800); return; }
+  const gen = state.loadGen, ch = state.channelId;
+  try {
+    let { data, error } = await supa.from("conversations").select(selConv(true)).eq("channel_id", ch).in("contact_id", ids);
+    if (error) ({ data, error } = await supa.from("conversations").select(selConv(false)).eq("channel_id", ch).in("contact_id", ids));
+    if (error) { loadConversationsSoon(); return; }   // ante la duda, como antes
+    const vivos = (data || []).filter((cv) => cv.contact && !cv.contact.bloqueado && cv.contact.wa_id !== "webchat-test");
+    const idsC = vivos.map((cv) => cv.contact.id);
+    // Los mismos tres mapas que arma la carga completa, solo para estos contactos.
+    const recompra = new Set(), entrega = new Map(), metaPend = new Set();
+    const idsComprado = vivos.filter((cv) => cv.contact.stage === "comprado").map((cv) => cv.contact.id);
+    if (idsComprado.length) {
+      const { data: ro } = await supa.from("orders").select("contact_id").eq("channel_id", ch).in("estado", RECOMPRA_ESTADOS).in("contact_id", idsComprado);
+      (ro || []).forEach((o) => recompra.add(o.contact_id));
+    }
+    if (idsC.length) {
+      const estados = [...Object.keys(ENTREGA_ESTADO_K), ...Object.keys(ENTREGA_LIMA_K)];
+      const { data: eo } = await supa.from("orders").select("contact_id,estado,shipping,created_at").eq("channel_id", ch).in("estado", estados).in("contact_id", idsC)
+        .order("created_at", { ascending: false }).order("id", { ascending: false });
+      for (const o of (eo || [])) {
+        const g = (o.shipping || {}).zona === "provincia" ? ENTREGA_ESTADO_K[o.estado] : ENTREGA_LIMA_K[o.estado];
+        if (g && !entrega.has(o.contact_id)) entrega.set(o.contact_id, g);
+      }
+      const desde90 = new Date(Date.now() - 90 * 86400000).toISOString();
+      const { data: co } = await supa.from("orders").select("id,contact_id,shipping").eq("channel_id", ch)
+        .in("estado", ["confirmada", "entregado_cobrado", "recogido", "saldo_pagado"]).gte("created_at", desde90).in("contact_id", idsC);
+      const adO = (co || []).filter((o) => (o.shipping || {}).ctwa_clid);
+      if (adO.length) {
+        const { data: ce } = await supa.from("capi_events").select("order_id").eq("channel_id", ch).eq("event_name", "Purchase").eq("estado", "enviado").in("order_id", adO.map((o) => o.id));
+        const env = new Set((ce || []).map((e) => e.order_id));
+        adO.forEach((o) => { if (!env.has(o.id)) metaPend.add(o.contact_id); });
+      }
+    }
+    // Cambiaste de bot, o arrancó una carga completa mientras tanto (ella ya trae esto): no se mezcla nada.
+    if (gen !== state.loadGen || ch !== state.channelId) return;
+    if (state.cargandoTodo) { ids.forEach((i) => chatsPend.add(i)); refrescarChatSoon(ids[0]); return; }
+    const pedidos = new Set(ids);
+    state.convs = state.convs.filter((cv) => !pedidos.has(cv.contact_id)).concat(vivos);
+    // Mismo orden que la carga completa: lo más reciente arriba, desempate por contact_id.
+    state.convs.sort((a, b) => (String(b.updated_at || "")).localeCompare(String(a.updated_at || "")) || String(a.contact_id).localeCompare(String(b.contact_id)));
+    state.recompraSet = state.recompraSet || new Set(); state.entregaMap = state.entregaMap || new Map(); state.metaPendSet = state.metaPendSet || new Set();
+    for (const id of ids) { state.recompraSet.delete(id); state.entregaMap.delete(id); state.metaPendSet.delete(id); }
+    recompra.forEach((id) => state.recompraSet.add(id));
+    entrega.forEach((g, id) => state.entregaMap.set(id, g));
+    metaPend.forEach((id) => state.metaPendSet.add(id));
+    renderConversations();
+  } catch (e) {
+    console.warn("[bandeja] refresco de un chat:", (e && e.message) || e);
+    loadConversationsSoon();
+  }
+}
 function subscribeRealtime() {
   if (state.rt) supa.removeChannel(state.rt);
   // Filtro por canal server-side: solo recibimos cambios del bot activo, no de
@@ -3460,7 +3541,7 @@ function subscribeRealtime() {
         // Entró o salió algo (cliente, bot, toque de remarketing) → la ficha se pone al día sola.
         refreshPanelSoon(m.contact_id);
       }
-      loadConversationsSoon();
+      refrescarChatSoon(m.contact_id);
     })
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages", filter: fCh }, (p) => {
       const m = p.new;
@@ -3489,7 +3570,10 @@ function subscribeRealtime() {
     // El bot del contacto abierto cambió por detrás (motor escaló/devolvió, Copiloto, envío
     // manual, otra pestaña) → repinta el pill y la ficha para que el toggle no mienta.
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: "contacts", filter: fCh }, (p) => {
-      const c = p.new; if (!c || c.id !== state.contactId) return;
+      const c = p.new;
+      // Etapa, bot, nombre… del chat en la lista (antes los traía la recarga completa del siguiente mensaje).
+      if (c && (state.convs || []).some((cv) => cv.contact_id === c.id)) refrescarChatSoon(c.id);
+      if (!c || c.id !== state.contactId) return;
       if (panelData.contact && panelData.contact.id === c.id && panelData.contact.bot_activo !== c.bot_activo) {
         panelData.contact.bot_activo = c.bot_activo;
         if (!document.querySelector(".overlay, .nodo-modal-back")) renderContactPanel();
@@ -3503,13 +3587,16 @@ function subscribeRealtime() {
           || (c.memoria_ia !== undefined && JSON.stringify(pc.memoria_ia || null) !== JSON.stringify(c.memoria_ia || null))))
         refreshPanelSoon(c.id);
     })
-    .on("postgres_changes", { event: "*", schema: "public", table: "conversations", filter: fCh }, () => loadConversationsSoon())
+    .on("postgres_changes", { event: "*", schema: "public", table: "conversations", filter: fCh }, (p) => refrescarChatSoon((p.new && p.new.contact_id) || (p.old && p.old.contact_id)))
     // El pedido del contacto abierto cambió (el bot capturó/movió algo mientras
     // conversa) → refresca la ficha sola. No lo hace si hay un modal abierto
     // (estás editando) para no pisar lo que escribes.
     .on("postgres_changes", { event: "*", schema: "public", table: "orders", filter: fCh }, (p) => {
       const cid = (p.new && p.new.contact_id) || (p.old && p.old.contact_id);
       refreshPanelSoon(cid, 500);
+      // El dorado de recompra y los filtros de entrega / Meta dependen de sus pedidos (antes se ponían al día con la
+      // recarga completa que traía cualquier mensaje).
+      if (cid && (state.convs || []).some((cv) => cv.contact_id === cid)) refrescarChatSoon(cid);
     })
     .subscribe((status) => {
       // Realtime NO reproduce los eventos PERDIDOS al re-unirse el canal tras una caída del
@@ -3532,11 +3619,14 @@ function subscribeRealtime() {
   if (!window.__inboxResyncWired) {
     window.__inboxResyncWired = true;
     window.addEventListener("online", () => { if (window.__inboxResync) window.__inboxResync(); });
-    document.addEventListener("visibilitychange", () => { if (!document.hidden && window.__inboxResync) window.__inboxResync(); });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && window.__inboxResync) window.__inboxResync(false); });
   }
 }
-function resyncRealtime() {
-  try { loadConversationsSoon(); } catch (_) {}
+function resyncRealtime(completa = true) {
+  // Tras una caída de la conexión (re-suscripción, «online») los avisos perdidos no vuelven: ahí sí la lista entera.
+  // Al volver a la pestaña (completa=false), solo si llevaba más de 5 min sin carga completa: con la pestaña oculta los
+  // avisos siguen llegando y la lista ya está al día.
+  try { if (completa || !state.ultimaCargaTodo || Date.now() - state.ultimaCargaTodo > 5 * 60_000) loadConversationsSoon(); } catch (_) {}
   try { if (state.contactId) { clearTimeout(threadReloadTimer); threadReloadTimer = setTimeout(loadThread, 200); } } catch (_) {}
   // Lo que entró con la pestaña oculta no se marcó leído (ver el INSERT de messages): al
   // volver y tener el chat delante, ahora sí.
@@ -3550,6 +3640,8 @@ function esc(s){ return (s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">
 function rel(ts){ const d=(Date.now()-new Date(ts))/1000; if(d<60)return"ahora"; if(d<3600)return Math.floor(d/60)+"m"; if(d<86400)return Math.floor(d/3600)+"h"; return Math.floor(d/86400)+"d"; }
 
 const winTimer = setInterval(() => { if (state.contactId) updateWindow(); }, 60000);
+// Red de seguridad del refresco por chat: con la pestaña a la vista, una carga completa cada 15 min.
+const redTimer = setInterval(() => { if (!document.hidden && state.channelId && (!state.ultimaCargaTodo || Date.now() - state.ultimaCargaTodo > 15 * 60_000)) loadConversationsSoon(); }, 60_000);
 boot();
 </script>
 </body>

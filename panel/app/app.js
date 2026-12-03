@@ -430,7 +430,7 @@ function suscribir() {
 }
 let _rtVeces = 0;
 // Al volver a la app (estaba en segundo plano) se pone todo al día.
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { versionNueva(); if (A.ch) emit("resync"); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { versionNueva(); if (A.ch) emit("resync", { alVolver: true }); } });
 
 // ═════════ 🚨 Franja roja: Meta restringió o baneó un número (channels.wa_alerta) ═════════
 // La llenan el webhook de Meta y el sondeo del scheduler cada 3 h (_shared/salud-wa.ts), y se borra sola cuando Meta

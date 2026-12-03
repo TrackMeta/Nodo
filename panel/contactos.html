@@ -234,7 +234,7 @@
 </div></div>
 
 <script type="module">
-import { supa, mountShell, toast, confirmDialog, askChoice, norm, pageAll, enTrozos, recargaConFreno, SUPABASE_URL, SUPABASE_ANON_KEY, conRegion } from "./shell.js";
+import { supa, mountShell, toast, confirmDialog, askChoice, norm, pageAll, enTrozos, SUPABASE_URL, SUPABASE_ANON_KEY, conRegion } from "./shell.js";
 import { getTZ } from "./date-range.js";
 import { EMBUDO_STAGES, origenLabel, money } from "./contact-extras.js";
 import { borrarArchivosDe, borrarPedidosDePrueba, eliminarContacto } from "./contacto-borrar.js?v=1";
@@ -276,7 +276,8 @@ async function boot(){
   const shell=await mountShell({ active:"contactos" });
   st.channelId=shell.channelId;
   shell.onLeave?.(()=>{ if(st.rt){ try{ supa.removeChannel(st.rt); }catch(_){} st.rt=null; } }); // no dejar la suscripción realtime viva al navegar (SPA)
-  shell.onLeave?.(()=>recargarPronto.parar()); // sin recarga pendiente corriendo sobre la página nueva
+  // Al salir (SPA): nada pendiente corriendo sobre la página nueva.
+  shell.onLeave?.(()=>{ clearTimeout(_tCambio); clearInterval(_redContactos); try{ st.rt && supa.removeChannel(st.rt); st.rt=null; }catch(_){} });
   shell.onChannel(id=>{ st.channelId=id; st.sel.clear(); subscribe(); load(); });
   $("q").addEventListener("input", e=>{ f.q=norm(e.target.value.trim()); st.visible=120; render(); });
   $("fSource").addEventListener("change", e=>{ f.source=e.target.value; render(); });
@@ -312,22 +313,70 @@ async function boot(){
 // en un bot con movimiento llega una cada pocos segundos: el menú «⋯» que tenías abierto se borraba con su fila. Ahora,
 // con un menú abierto la recarga ESPERA, y se hace sola apenas lo cierras (el chequeo de abajo, cada segundo).
 const menuAbierto=()=>!!document.querySelector(".masmenu.show");
-const recargarPronto=recargaConFreno(()=>{ if(menuAbierto()){ st.recargaPend=true; return; } load(); });
-setInterval(()=>{ if(st.recargaPend && !menuAbierto()){ st.recargaPend=false; load(); } }, 1000);
+const SEL_CONTACTOS="id,nombre,wa_id,stage,source,ad_id,ctwa_clid,bot_activo,bloqueado,no_remarketing,created_at,ultimo_mensaje_at,ultima_imagen_at,product_id,product:products(nombre,emoji),contact_tags(tag_id),conv:conversations(archivada)";
+// ⚡ (3-dic, egress de Supabase: «hazlo todo bien hecho») Antes, cada cambio de CUALQUIER contacto (llega uno con cada
+// mensaje) volvía a bajar los 2.000 contactos y TODOS los pedidos del bot, como mucho cada 8 s mientras la pantalla
+// estaba abierta. Ahora se baja SOLO el contacto que cambió (y sus pedidos) y se mete en su lugar. La carga completa
+// queda para abrir la pantalla, cambiar de bot, las acciones (importar, borrar, etiquetar…) y, como red, cada 15 min
+// con la pestaña a la vista. Con un menú «⋯» abierto también espera (si no, se borraba con su fila).
+const cambiados=new Set();
+let _tCambio=null;
+function alCambiar(p){
+  const id=(p.new&&p.new.id)||(p.old&&p.old.id); if(!id) return;
+  cambiados.add(id); clearTimeout(_tCambio); _tCambio=setTimeout(aplicarCambios, 1500);
+}
+async function aplicarCambios(){
+  if(document.hidden){ st.recargaPend=true; return; }   // con la pestaña oculta no se gasta: al volver se pone al día
+  if(menuAbierto()||st.cargando){ clearTimeout(_tCambio); _tCambio=setTimeout(aplicarCambios, 1000); return; }
+  const ids=[...cambiados]; cambiados.clear(); if(!ids.length) return;
+  if(ids.length>150){ load(); return; }
+  const gen=st.loadGen, ch=st.channelId;
+  try{
+    const [{ data:cs, error:e1 }, { data:os, error:e2 }]=await Promise.all([
+      supa.from("contacts").select(SEL_CONTACTOS).eq("channel_id",ch).in("id",ids),
+      supa.from("orders").select("contact_id,amount,order_bumps,estado,currency").eq("channel_id",ch).in("contact_id",ids).order("created_at",{ascending:false}).order("id",{ascending:false}),
+    ]);
+    if(e1||e2){ load(); return; }
+    if(gen!==st.loadGen||ch!==st.channelId) return;   // cambiaste de bot o hubo una carga completa: ella manda
+    const set=new Set(ids), antes=st.contacts.length;
+    const nuevos=(cs||[]).filter(c=>c.wa_id!=="webchat-test"&&c.source!=="sim");
+    const yaEstaban=new Set(st.contacts.filter(c=>set.has(c.id)).map(c=>c.id));
+    st.contacts=st.contacts.filter(c=>!set.has(c.id)).concat(nuevos);
+    // Mismo orden que la carga completa: último mensaje primero (sin fecha al final), desempate por id.
+    st.contacts.sort((a,b)=>(a.ultimo_mensaje_at?0:1)-(b.ultimo_mensaje_at?0:1) || String(b.ultimo_mensaje_at||"").localeCompare(String(a.ultimo_mensaje_at||"")) || String(b.id).localeCompare(String(a.id)));
+    // El total: los que entraron y no estaban suman; los borrados restan.
+    st.total=Math.max(st.contacts.length, (st.total||0) + nuevos.filter(c=>!yaEstaban.has(c.id)).length - [...yaEstaban].filter(id=>!nuevos.some(c=>c.id===id)).length);
+    ids.forEach(id=>{ delete st.ordersBy[id]; });
+    (os||[]).forEach(o=>{ if(o.contact_id) (st.ordersBy[o.contact_id]||(st.ordersBy[o.contact_id]=[])).push(o); });
+    _ltvCache={};
+    ids.forEach(id=>{ if(!st.contacts.some(c=>c.id===id)) st.sel.delete(id); });
+    render();
+  }catch(e){ console.warn("[contactos] cambio de un contacto:", e&&e.message||e); load(); }
+}
+// Red de seguridad y lo que quedó pendiente con la pestaña oculta.
+const _redContactos=setInterval(()=>{
+  if(document.hidden||menuAbierto()) return;
+  if(st.recargaPend){ st.recargaPend=false; load(); return; }
+  if(st.ultimaCarga && Date.now()-st.ultimaCarga>15*60_000) load();
+}, 1000);
 function subscribe(){
   try{ st.rt && supa.removeChannel(st.rt); }catch(_){}
   st.rt=supa.channel("nodo-contactos-"+st.channelId).on("postgres_changes",
     { event:"*", schema:"public", table:"contacts", filter:`channel_id=eq.${st.channelId}` },
-    recargarPronto).subscribe();
+    alCambiar).subscribe((estado)=>{ if(estado==="SUBSCRIBED"){ if(st._rtYa) load(); st._rtYa=true; } });   // tras una caída de la conexión, todo
 }
 
 async function load(){
+  st.cargando=true; st.ultimaCarga=Date.now();
+  try{ await loadTodo(); } finally { st.cargando=false; }
+}
+async function loadTodo(){
   const gen=(st.loadGen=(st.loadGen||0)+1), forChannel=st.channelId; // anti-carrera: si cambias de bot a media carga, esta se descarta
   // El count va en su propia consulta (head:true, no trae filas): pageAll pagina y por eso
   // no puede devolver el `count` de PostgREST, y sin él `st.total` caía a las filas cargadas
   // → el aviso de truncado no se disparaba nunca.
   const [{ data:cs, truncado:topeCs }, { data:tg }, { data:os }, { count:total }] = await Promise.all([
-    pageAll((f,t)=>supa.from("contacts").select("id,nombre,wa_id,stage,source,ad_id,ctwa_clid,bot_activo,bloqueado,no_remarketing,created_at,ultimo_mensaje_at,ultima_imagen_at,product_id,product:products(nombre,emoji),contact_tags(tag_id),conv:conversations(archivada)",{count:"exact"}).eq("channel_id",forChannel).order("ultimo_mensaje_at",{ascending:false,nullsFirst:false}).order("id",{ascending:false}).range(f,t),{max:2000}),
+    pageAll((f,t)=>supa.from("contacts").select(SEL_CONTACTOS,{count:"exact"}).eq("channel_id",forChannel).order("ultimo_mensaje_at",{ascending:false,nullsFirst:false}).order("id",{ascending:false}).range(f,t),{max:2000}),
     supa.from("tags").select("id,nombre,color").eq("channel_id",forChannel).order("nombre"),
     pageAll((f,t)=>supa.from("orders").select("contact_id,amount,order_bumps,estado,currency").eq("channel_id",forChannel).order("created_at",{ascending:false}).order("id",{ascending:false}).range(f,t)),
     supa.from("contacts").select("id",{count:"exact",head:true}).eq("channel_id",forChannel),

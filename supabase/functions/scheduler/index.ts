@@ -124,6 +124,12 @@ Deno.serve(async (req) => {
   // Se cachea por tick (igual que las otras dos), lo que baja un tercio de las lecturas y
   // deja margen para revisar más suscripciones en el mismo minuto.
   seqCache.clear();
+  canalTick.clear(); botTick.clear();
+  // ⏱️ (3-dic, Supabase gratis pasó egress y logs) Lo que tiene márgenes de horas o de varios minutos (recordatorios de
+  // pedido, adelantos, auto-aprobar, resúmenes con ventana de 60 min, tipo de cambio, salud de WhatsApp cada 3 h, micro
+  // apps, «nadie le contestó» entre 5 y 30 min) va cada 5 min y no cada minuto: eran ~15 consultas fijas por minuto
+  // aunque no hubiera nada que hacer. Cada minuto siguen: retomar conversaciones, remarketing y campañas.
+  const tickLento = new Date(now).getUTCMinutes() % 5 === 0;
 
   // ── 1) Despertar Esperar/debounce vencidos ────────────────────────
   // Se pide un POOL más grande del que se va a procesar y después se reparte por bot (ver
@@ -291,40 +297,40 @@ Deno.serve(async (req) => {
   // shipping). Ej.: esperando_adelanto sin pago → nudge; en_agencia sin
   // cobrar el saldo → nudge urgente (la agencia devuelve el paquete).
   let nudged = 0;
-  try { nudged = await processOrderReminders(now); }
+  if (tickLento) try { nudged = await processOrderReminders(now); }
   catch (e) { console.error("[scheduler] pedidos:", (e as any)?.message ?? e); }
 
   // ── 5) Adelantos: recordar y vencer ───────────────────────────────
   let recordados = 0, vencidos = 0;
-  try { ({ recordados, vencidos } = await processAdelantos(now)); }
+  if (tickLento) try { ({ recordados, vencidos } = await processAdelantos(now)); }
   catch (e) { console.error("[scheduler] adelantos:", (e as any)?.message ?? e); }
 
   // ── 5b) Pagos digitales por validar que nadie revisó: aprobarlos solos (si el negocio lo prendió) ──
   let autoAprobados = 0;
-  try { autoAprobados = await processAutoAprobar(now); }
+  if (tickLento) try { autoAprobados = await processAutoAprobar(now); }
   catch (e) { console.error("[scheduler] auto-aprobar:", (e as any)?.message ?? e); }
 
   // ── 6) Resúmenes diarios a Telegram (mañana / noche) ──────────────
   let resumenes = 0;
-  try { resumenes = await processResumenes(now); }
+  if (tickLento) try { resumenes = await processResumenes(now); }
   catch (e) { console.error("[scheduler] resumenes:", (e as any)?.message ?? e); }
 
   // ── 6b) Tipo de cambio del día (una vez al día) ───────────────────
-  try { await actualizarTiposDeCambio(); }
+  if (tickLento) try { await actualizarTiposDeCambio(); }
   catch (e) { console.error("[scheduler] tipo de cambio:", (e as any)?.message ?? e); }
 
   // ── 7) Salud del número de WhatsApp (cada 3 h por canal) ──────────
   // Respaldo del webhook: el token vencido o un número baneado/desconectado se detectan acá
   // aunque Meta no mande (o no llegue) el aviso. Pocos por tick para no comerse el minuto.
-  try { await processSaludWA(now); }
+  if (tickLento) try { await processSaludWA(now); }
   catch (e) { console.error("[scheduler] salud-wa:", (e as any)?.message ?? e); }
 
   // ── 7b) Micro apps: correo pendiente, renovación y fin de la prueba ──
-  try { await processMicroapps(now); }
+  if (tickLento) try { await processMicroapps(now); }
   catch (e) { console.error("[scheduler] microapps:", (e as any)?.message ?? e); }
 
   // ── 8) Vigilante: cliente que escribió y nadie le contestó ─────────
-  try { await processSinRespuesta(now); }
+  if (tickLento) try { await processSinRespuesta(now); }
   catch (e) { console.error("[scheduler] sin-respuesta:", (e as any)?.message ?? e); }
 
   // ── Cuánto tardó el tick ──────────────────────────────────────────
@@ -997,11 +1003,16 @@ async function posponer(subId: string, ms: number) {
 // saltarlo. Tres cubren un rate limit o un bache de Graph sin trabar la secuencia horas.
 const SEQ_MAX_INTENTOS = 3;
 
+// (3-dic) ¿Canal activo? ¿Bot encendido? se preguntaba UNA VEZ POR SUSCRIPCIÓN, y todas las de un bot piden la misma
+// fila. Por tick, como la secuencia (seqCache): se limpia al empezar cada tick.
+const canalTick = new Map<string, Promise<boolean>>(), botTick = new Map<string, Promise<boolean>>();
+function canalActivoTick(id: string) { if (!canalTick.has(id)) canalTick.set(id, canalActivo(db, id)); return canalTick.get(id)!; }
+function botEncendidoTick(id: string) { if (!botTick.has(id)) botTick.set(id, botEncendido(db, id)); return botTick.get(id)!; }
 async function processSub(s: any, now: number): Promise<boolean> {
   // Bot ARCHIVADO: su remarketing no sale (se re-mira en un día por si lo reactivas).
-  if (!(await canalActivo(db, s.channel_id))) { await posponer(s.id, 24 * 3600_000); return false; }
+  if (!(await canalActivoTick(s.channel_id))) { await posponer(s.id, 24 * 3600_000); return false; }
   // 🔌 Bot APAGADO: el remarketing espera (se re-mira en 15 min; al prenderlo sigue donde iba).
-  if (!(await botEncendido(db, s.channel_id))) { await posponer(s.id, 15 * 60_000); return false; }
+  if (!(await botEncendidoTick(s.channel_id))) { await posponer(s.id, 15 * 60_000); return false; }
   const { data: seq, error: errSeq } = await leerSecuencia(s.sequence_id);
   // Distinguir "la secuencia ya no existe" de "no pude leerla". Sin esto, un error transitorio
   // dejaba `seq` en null y caía en el branch de abajo, que marca la suscripción COMPLETADA:
