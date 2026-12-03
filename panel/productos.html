@@ -732,7 +732,7 @@ function nuevoProductoModal(){
 
       <div class="np-st"><div class="np-q"><span class="np-n">${unSolo?2:3}</span>¿Cómo lo vendes?</div>
         <div class="np-g">
-          ${op("c","principal","star","Solo","Tiene su anuncio y su propia venta")}
+          ${op("c","principal","star","Producto principal","Tiene su anuncio y su propia venta")}
           ${op("c","extra","plus","Extra","Se ofrece junto a otro producto")}
           ${op("c","regalo","gift","Regalo","Gratis al comprar otro producto")}
         </div>
@@ -748,7 +748,7 @@ function nuevoProductoModal(){
     const pinta=()=>{
       ov.querySelectorAll('.npo[data-g="t"]').forEach(b=>b.classList.toggle("on",b.dataset.v===tipo));
       ov.querySelectorAll('.npo[data-g="c"]').forEach(b=>{ b.classList.toggle("on",b.dataset.v===clase);
-        // 📱 Una micro app solo puede ser «Solo»: como extra o regalo no se crearía el acceso (8-oct).
+        // 📱 Una micro app solo puede ser «Producto principal»: como extra o regalo no se crearía el acceso (8-oct).
         const bloq=tipo==="microapp" && b.dataset.v!=="principal"; b.classList.toggle("off",bloq); b.title=bloq?"Una micro app solo se vende sola":""; });
       $o("npNota").textContent = tipo==="microapp" ? "Una micro app solo se vende sola." : "";
       if(!emojiPropio) emoji=emojiAuto();

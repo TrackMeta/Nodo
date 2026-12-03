@@ -237,6 +237,7 @@
 import { supa, mountShell, toast, confirmDialog, askChoice, norm, pageAll, enTrozos, recargaConFreno, SUPABASE_URL, SUPABASE_ANON_KEY, conRegion } from "./shell.js";
 import { getTZ } from "./date-range.js";
 import { EMBUDO_STAGES, origenLabel, money } from "./contact-extras.js";
+import { borrarArchivosDe, borrarPedidosDePrueba, eliminarContacto } from "./contacto-borrar.js?v=1";
 import * as O from "./orders.js";
 const $=(id)=>document.getElementById(id);
 const st={ channelId:null, contacts:[], tags:[], ordersBy:{}, sel:new Set(), visible:120, rt:null, editing:null };
@@ -307,7 +308,12 @@ async function boot(){
 // Ver recargaConFreno en shell.js: esta pantalla se trae los contactos del canal, y el
 // realtime de `contacts` se dispara con cada mensaje que entra. Sin freno, el bot con
 // movimiento dejaba el panel recargando todo cada 600 ms, incluso en segundo plano.
-const recargarPronto=recargaConFreno(()=>load());
+// (3-dic, Rodrigo: «arregla los 3 puntos de contacto que todavía se cortan») Cada recarga vuelve a pintar las filas, y
+// en un bot con movimiento llega una cada pocos segundos: el menú «⋯» que tenías abierto se borraba con su fila. Ahora,
+// con un menú abierto la recarga ESPERA, y se hace sola apenas lo cierras (el chequeo de abajo, cada segundo).
+const menuAbierto=()=>!!document.querySelector(".masmenu.show");
+const recargarPronto=recargaConFreno(()=>{ if(menuAbierto()){ st.recargaPend=true; return; } load(); });
+setInterval(()=>{ if(st.recargaPend && !menuAbierto()){ st.recargaPend=false; load(); } }, 1000);
 function subscribe(){
   try{ st.rt && supa.removeChannel(st.rt); }catch(_){}
   st.rt=supa.channel("nodo-contactos-"+st.channelId).on("postgres_changes",
@@ -660,54 +666,12 @@ async function saveContact(){
   if(error){ toast(error.message,true); return; }
   $("modal").classList.remove("show"); toast("Contacto guardado"); await load();
 }
-// Los archivos que mandó el contacto (fotos, audios, comprobantes) viven en Storage y no
-// se van con la cascada de la base. Se piden DESPUÉS de borrar en la base, best-effort:
-// si falla, el contacto igual quedó eliminado y se avisa.
-async function borrarArchivosDe(ids, ch){
-  try{
-    const { data:{ session } }=await supa.auth.getSession();
-    // El backend corta a 500 ids por llamada (y no avisa): se manda por trozos y se suma.
-    let borrados=0;
-    for(let i=0;i<ids.length;i+=500){
-      const r=await fetch(conRegion(`${SUPABASE_URL}/functions/v1/channel-config`),{ method:"POST",
-        headers:{ "Content-Type":"application/json", apikey:SUPABASE_ANON_KEY, Authorization:`Bearer ${session?.access_token||SUPABASE_ANON_KEY}` },
-        body:JSON.stringify({ action:"contact_files_delete", channel_id:ch, contact_ids:ids.slice(i,i+500), modo:"chat" }) });
-      const o=await r.json().catch(()=>null);
-      if(!r.ok||!o||!o.ok) return " · sus archivos no se pudieron borrar";
-      borrados+=Number(o.borrados)||0;
-    }
-    return borrados?` · ${borrados} archivo(s) borrados`:"";
-  }catch(_){ return " · sus archivos no se pudieron borrar"; }
-}
-// 🔴 `orders.contact_id` es ON DELETE SET NULL: al borrar un contacto su pedido NO se va, se
-// queda HUÉRFANO (contact_id null). Para un cliente de verdad eso está bien —la venta ocurrió—,
-// pero para un contacto de PRUEBA es una fuga: el Dashboard y Rendimiento descartan los pedidos
-// de prueba comparando contact_id contra la lista de contactos de prueba, y un huérfano no está
-// en ninguna lista → la venta de mentira pasa a contar como plata real, para siempre y sin
-// forma de rastrearla. Medido: borré un contacto simulado y su pedido de S/69 quedó vivo en
-// Prime Digital. Así que los pedidos de los contactos de prueba se borran ANTES que el contacto.
-async function borrarPedidosDePrueba(cs){
-  const ids=(cs||[]).filter(c=>c && (c.source==="sim"||c.wa_id==="webchat-test")).map(c=>c.id);
-  if(!ids.length) return;
-  for(const trozo of enTrozos(ids)){
-    const { error }=await supa.from("orders").delete().in("contact_id",trozo);
-    if(error){ console.warn("[contactos] pedidos de prueba:",error.message); return; }
-  }
-}
+// borrarArchivosDe / borrarPedidosDePrueba / eliminarContacto viven en contacto-borrar.js (3-dic): también los usa la Bandeja.
 async function removeContact(c){
   if(!await confirmDialog({title:"Eliminar contacto",message:`¿Eliminar a ${c.nombre||c.wa_id}? Se borra su conversación, historial y archivos.`,confirmText:"Eliminar",danger:true})) return;
-  await borrarPedidosDePrueba([c]);
-  // Los archivos ANTES que el contacto y en modo «chat» (revisa qué sigue en uso): en modo «todo»
-  // y después del DELETE se iban también los Yapes de sus pedidos REALES —el pedido sobrevive con
-  // contact_id nulo y ya no había cómo saber que ese archivo era suyo—.
-  const _extraArch=await borrarArchivosDe([c.id], c.channel_id||st.channelId);
-  // 🔴 Un DELETE que la RLS no deja pasar NO da error: afecta 0 filas en silencio. Borrar
-  // contactos es solo-admin, así que a un operador le salía «Contacto eliminado» y el contacto
-  // seguía ahí al recargar. Se pide de vuelta lo borrado y se dice la verdad si no se borró.
-  const { data:borrado, error }=await supa.from("contacts").delete().eq("id",c.id).select("id");
-  if(error){ toast(error.message,true); return; }
-  if(!(borrado||[]).length){ toast("No se pudo eliminar: borrar contactos es solo para administradores.",true); return; }
-  st.sel.delete(c.id); toast("Contacto eliminado"+_extraArch); await load();
+  const r=await eliminarContacto(c, st.channelId);
+  if(!r.ok){ toast(r.msg,true); return; }
+  st.sel.delete(c.id); toast(r.msg); await load();
 }
 
 // ── Acciones en lote ──

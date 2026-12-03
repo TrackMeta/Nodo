@@ -906,6 +906,7 @@ import { mountDateRange, computePreset, rangeLabel, ymd, ymdTZ as ymdLima, getTZ
 import * as O from "./orders.js";
 import { esCampoInterno, esValorPresentable, wireMemoriaChips, origenLabel, latestOrder, remitenteDe, pedidoResumenHtml, printRotulo, openEditarPedido, openVentaManual, ventaChipsHtml, openMetaDetalle, injectExtrasCss, sec, copilotoEtapa, copilotoCardHtml, wireCopiloto, EMBUDO_STAGES, stagePickerHtml } from "./contact-extras.js";
 import { norm, pageAll, enTrozos, conRegion, ventanaAnuncio, FEP_DIAS } from "./shell.js";
+import { eliminarContacto } from "./contacto-borrar.js?v=1";
 import { tarjetaArchivo } from "./archivo-tarjeta.js?v=1";
 injectExtrasCss();
 
@@ -2270,7 +2271,8 @@ function renderActionsMenu(){
       ? `<button class="actitem" data-a="unblock">${icon("shield")} Desbloquear contacto</button>`
       : `<button class="actitem danger" data-a="block">${icon("ban")} Bloquear contacto</button>`}
     <button class="actitem danger" data-a="clearinfo">${icon("eraser")} Borrar información</button>
-    <button class="actitem danger" data-a="delchat">${icon("trash")} Eliminar chat</button>`;
+    <button class="actitem danger" data-a="delchat">${icon("trash")} Eliminar chat</button>
+    <button class="actitem danger" data-a="delcontact">${icon("trash")} Eliminar contacto</button>`;
   m.querySelectorAll(".actitem").forEach(b=> b.onclick=()=>{ m.classList.add("hidden"); actionHandler(b.dataset.a); });
 }
 function backToList(){ state.contactId=null; $("chatView").classList.add("hidden"); $("chatEmpty").classList.remove("hidden"); $("cpanel").classList.add("hidden"); $("app").classList.remove("m-chat","m-ficha"); }
@@ -2321,7 +2323,18 @@ async function actionHandler(a){
     const { error }=await supa.from("contact_field_values").delete().eq("contact_id",cid); if(error){ toast("No se pudo borrar: "+error.message,true); return; }
     logEvent(cid,"nota","Información del contacto borrada"); toast("Información borrada");
     loadContactPanel({ id:cid, nombre:state.contactName, wa_id:panelData.contact?.wa_id }); return; }
-  if(a==="delchat"){ if(!await confirmDialog({title:"Eliminar chat",message:"¿Eliminar esta conversación y todos sus mensajes? No se puede deshacer.",confirmText:"Eliminar",danger:true})) return;
+  // (3-dic, Rodrigo) Se aclara qué hace cada uno: «Eliminar chat» solo borra los mensajes —el contacto sigue con su
+  // etapa, su memoria y su conversación con el bot—; «Eliminar contacto» lo borra todo y, si vuelve a escribir, entra
+  // como uno nuevo (contacto-borrar.js, lo mismo que en Contactos).
+  if(a==="delcontact"){
+    const { data:ct }=await supa.from("contacts").select("id,nombre,wa_id,source,channel_id").eq("id",cid).maybeSingle();
+    if(!ct){ toast("Ese contacto ya no existe",true); backToList(); loadConversations(); return; }
+    if(!await confirmDialog({title:"Eliminar contacto",message:`¿Eliminar a ${ct.nombre||ct.wa_id} por completo? Se borran sus mensajes, su etapa, su memoria, sus datos y su conversación con el bot. Si vuelve a escribir, entra como un contacto nuevo. Sus ventas reales se conservan. No se puede deshacer.`,confirmText:"Eliminar contacto",danger:true})) return;
+    const r=await eliminarContacto(ct, state.channelId);
+    if(!r.ok){ toast(r.msg,true); return; }
+    delete state.threadCache[cid];
+    toast(r.msg); backToList(); loadConversations(); return; }
+  if(a==="delchat"){ if(!await confirmDialog({title:"Eliminar chat",message:"¿Eliminar los mensajes de esta conversación? El contacto se queda con su etapa, sus datos y su conversación con el bot (si vuelve a escribir, el bot sigue donde se quedó). Para empezar de cero usa «Eliminar contacto». No se puede deshacer.",confirmText:"Eliminar",danger:true})) return;
     // 🔴 Bajo RLS un DELETE que no alcanza ninguna fila NO devuelve error: afecta 0 y listo.
     // `messages` es solo-admin, así que a un OPERADOR se le borraba la conversación (esa tabla
     // sí la puede tocar) y los MENSAJES se quedaban: el chat desaparecía de la Bandeja, él leía
