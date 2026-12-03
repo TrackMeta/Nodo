@@ -1031,9 +1031,18 @@ async function processSub(s: any, now: number): Promise<boolean> {
   const { data: c } = await db.from("contacts")
     .select("ultimo_mensaje_cliente_at, bot_activo, stage, no_remarketing, ultimo_auto_msg_at, product_id").eq("id", s.contact_id).maybeSingle();
   if (!c) { await posponer(s.id, 60 * 60_000); return false; }   // contacto borrado: casi nunca
+  // 🔴 (3-dic, Supabase gratis pasó egress y logs) ¿YA COMPRÓ? va PRIMERO, antes de cualquier freno. Al vender, el bot se
+  // apaga (pasa a humano) y el freno de «bot apagado» de abajo iba antes que esto: la suscripción nunca se completaba y
+  // se revisaba cada 30 min PARA SIEMPRE. Medido: 499 de 540 suscripciones activas eran de clientes que ya compraron
+  // (Prime, desde octubre) y eran ~60 % de los pedidos a la API. Mismo veto por producto que el paso 2) de abajo.
+  if (await yaCompro(s.contact_id, await productosDeSecuencia(s.channel_id, s.sequence_id))) {
+    await db.from("sequence_subscriptions")
+      .update({ estado: "completada", updated_at: new Date().toISOString() }).eq("id", s.id);
+    return false;
+  }
   // El humano tomó el chat: mientras siga así no hay remarketing que valga. Se vuelve a mirar
-  // en un rato en vez de cada minuto.
-  if ((c as any).bot_activo === false) { await posponer(s.id, 30 * 60_000); return false; }
+  // en un rato en vez de cada minuto (3-dic: 2 h en vez de 30 min; al reactivar el bot, el toque sale como mucho 2 h tarde).
+  if ((c as any).bot_activo === false) { await posponer(s.id, 2 * 60 * 60_000); return false; }
 
   // ── Salvaguardas (requisitos 2 y 16) ──
   // 0) 📢 Modo «solo anuncios»: si el canal lo tiene puesto y este contacto NO vino por un
@@ -1074,7 +1083,8 @@ async function processSub(s: any, now: number): Promise<boolean> {
         .eq("channel_id", s.channel_id).eq("role", "venta").in("product_id", _prods);
       const _filas = (_fv ?? []) as any[];
       const _pausados = _prods.filter((p) => { const f = _filas.filter((x) => x.product_id === p); return f.length > 0 && !f.some((x) => x.estado === "activo"); });
-      if (_pausados.length === _prods.length) { await posponer(s.id, 15 * 60_000); return false; }
+      // (3-dic) 1 h en vez de 15 min: un producto en pausa suele quedarse así días (Aprendo jugando de Antonella).
+      if (_pausados.length === _prods.length) { await posponer(s.id, 60 * 60_000); return false; }
     }
   }
   // 3) Fuera del horario permitido → esperar al próximo tick (no se pierde el
