@@ -906,7 +906,7 @@ import { waScreenHtml, waBubbles, seqBrand } from "./seq-editor.js?v=27";
 import { mountDateRange, computePreset, rangeLabel, ymd, ymdTZ as ymdLima, getTZ } from "./date-range.js";
 import * as O from "./orders.js";
 import { esCampoInterno, esValorPresentable, wireMemoriaChips, origenLabel, latestOrder, remitenteDe, pedidoResumenHtml, printRotulo, openEditarPedido, openVentaManual, ventaChipsHtml, openMetaDetalle, injectExtrasCss, sec, copilotoEtapa, copilotoCardHtml, wireCopiloto, EMBUDO_STAGES, stagePickerHtml } from "./contact-extras.js";
-import { cargarCostoIa, costoIaFila, numerosPedidoHtml } from "./costo-ia.js?v=1";
+import { cargarCostoIa, costoIaFila, numerosPedidoHtml } from "./costo-ia.js?v=2";
 import { norm, pageAll, enTrozos, conRegion, ventanaAnuncio, FEP_DIAS } from "./shell.js";
 import { eliminarContacto } from "./contacto-borrar.js?v=1";
 import { tarjetaArchivo } from "./archivo-tarjeta.js?v=1";
@@ -2131,11 +2131,11 @@ function renderContactPanel(){
     ${!isTest && order && !O.esPerdido(order) && !O.esCerrado(order)?`<details class="cx-fichahint"><summary>${icon("check")}<span>Venta registrada</span><span class="cx-fh-q">¿por qué cambió el botón?</span></summary><div class="cx-fh-body">Ya hay un pedido en curso, por eso «Registrar venta a mano» se cambió por <b>Editar pedido</b> ↑ (evita crear pedidos duplicados). Muévelo o corrígelo desde ahí. El botón vuelve como «Registrar otra venta» cuando este pedido se cierre o se pierda.</div></details>`:""}
     ${cet?copilotoCardHtml(order, cet, compFallback):""}
     ${order?sec("Pedido", pedidoResumenHtml(order), {open:true}):""}
-    ${order?sec("Números del pedido", numerosPedidoHtml(order, panelData.ia)):""}
     ${order?`<div style="padding:0 2px">${ventaChipsHtml(order, capiEvt)}</div>`:""}
     ${!isTest && (!order || O.esPerdido(order) || O.esCerrado(order))?`<div class="cx-actions" style="margin-top:8px"><button class="cx-btn" id="pVentaManual" title="${order&&O.esCerrado(order)?"Registrar una NUEVA venta (recompra) que cerraste por fuera, sin tocar el pedido anterior":"Registrar una venta que cerraste por fuera (llamada, otro número): crea el pedido, entrega el link si es digital y la atribuye a Meta"}">${icon("dollar")} ${order&&O.esCerrado(order)?"Registrar otra venta":"Registrar venta a mano"}</button></div>`:""}
     ${miaCard}
     ${sec("Etapa del embudo", stageBody, {open:true})}
+    ${order?sec("Números del pedido", numerosPedidoHtml(order, panelData.ia), {open:true}):""}
     ${origenBody?sec("Origen del lead", origenBody, {open:true}):""}
     ${sec("Etiquetas", tagsBody, {count:assigned.size})}
     ${sec("Medios y archivos", mediaBody, {count:media.length})}

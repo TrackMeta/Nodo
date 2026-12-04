@@ -40,7 +40,10 @@
   .hd .nodo-btn{height:32px;padding:0 12px;font-size:12.5px;margin-left:8px}
   .hd .nodo-btn svg{width:15px;height:15px}
   .hd .nodo-btn.active{background:var(--brand);border-color:var(--brand);color:#fff}
-  .hd .estado-bot{margin-left:auto}
+  /* (4-dic, Rodrigo) Tres partes iguales: quién es a la izquierda, el bot al CENTRO, Actividad y Exportar a la derecha */
+  .hd .hd-izq{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:12px}
+  .hd .hd-med{flex:0 0 auto;display:flex;justify-content:center}
+  .hd .hd-der{flex:1 1 0;display:flex;justify-content:flex-end;gap:8px}
   .nodo-btn .vivo{width:8px;height:8px;border-radius:50%;background:#22C079;flex:none;box-shadow:0 0 0 3px rgba(34,192,121,.2)}
   .nodo-btn .vivo.off{background:#F79009;box-shadow:0 0 0 3px rgba(247,144,9,.2)}
   /* Columna principal (chat) */
@@ -302,14 +305,14 @@
 
       <div id="chatView" class="hidden" style="flex:1;display:flex;flex-direction:column;min-height:0">
         <div class="hd">
-          <div class="av" id="chAv"></div>
+          <div class="hd-izq"><div class="av" id="chAv"></div>
           <div style="min-width:0">
             <div class="nm" id="chName">Prueba (webchat)<span class="testtag">modo prueba</span></div>
             <div class="ph" id="chPhone">Escribes como el cliente</div>
-          </div>
-          <button class="nodo-btn estado-bot" id="chBot" title="Pausar / activar el bot"><span class="vivo"></span>Bot activo</button>
-          <button class="nodo-btn" id="actToggle" title="Ver / ocultar la actividad del motor">Actividad</button>
-          <button class="nodo-btn" id="exportBtn" title="Exportar mensajes">Exportar</button>
+          </div></div>
+          <div class="hd-med"><button class="nodo-btn estado-bot" id="chBot" title="Pausar / activar el bot"><span class="vivo"></span>Bot activo</button></div>
+          <div class="hd-der"><button class="nodo-btn" id="actToggle" title="Ver / ocultar la actividad del motor">Actividad</button>
+          <button class="nodo-btn" id="exportBtn" title="Exportar mensajes">Exportar</button></div>
         </div>
         <div class="thread" id="thread"></div>
         <div class="testbar" id="testBar">
@@ -365,7 +368,7 @@ import * as O from "./orders.js";
 import { getTZ } from "./date-range.js";
 import { tarjetaArchivo } from "./archivo-tarjeta.js?v=1";
 import { esCampoInterno, esValorPresentable, wireMemoriaChips, origenLabel, latestOrder, remitenteDe, pedidoResumenHtml, printRotulo, openEditarPedido, injectExtrasCss, sec, copilotoEtapa, copilotoCardHtml, wireCopiloto, stagePickerHtml } from "./contact-extras.js";
-import { cargarCostoIa, costoIaFila, numerosPedidoHtml } from "./costo-ia.js?v=1";
+import { cargarCostoIa, costoIaFila, numerosPedidoHtml } from "./costo-ia.js?v=2";
 injectExtrasCss();
 const $=(id)=>document.getElementById(id);
 // Hora en la zona del NEGOCIO (Ajustes), no Lima fija. Se resuelve al formatear para que
@@ -994,9 +997,9 @@ function renderContactPanel(){
     ${order&&O.zonaDe(order)!=="digital"?`<div class="cx-actions"><button class="cx-btn" id="pEdit" title="Editar los datos del pedido">${icon("edit")} Editar pedido</button><button class="cx-btn" id="pRotulo" title="Imprimir rótulo del pedido">${icon("printer")} Imprimir rótulo</button></div>`:""}
     ${cet?copilotoCardHtml(order, cet, compFallback):""}
     ${order?sec("Pedido", pedidoResumenHtml(order), {open:true}):""}
-    ${order?sec("Números del pedido", numerosPedidoHtml(order, panelData.ia), {open:true}):""}
     ${miaCard}
     ${sec("Etapa del embudo", stageBody, {open:true})}
+    ${order?sec("Números del pedido", numerosPedidoHtml(order, panelData.ia), {open:true}):""}
     ${sec("Etiquetas", tagsBody, {count:assigned.size})}
     ${sec("Medios enviados", mediaBody, {count:media.length})}
     ${sec("Avanzado", advBody, {open:false})}`;

@@ -8,6 +8,8 @@
 // Archivo aparte a propósito (no en contact-extras.js): una página con contact-extras.js viejo en caché no se rompe.
 // ═══════════════════════════════════════════════════════════════════
 
+import { icon } from "./shell.js";
+
 let _penPorUsd = null;   // cuánto vale 1 USD en soles (tipos_cambio, lo baja el scheduler cada día)
 
 // { usd, local, moneda, llamadas } del chat, o null si la IA todavía no gastó nada en él.
@@ -51,32 +53,67 @@ export function costoIaFila(ia) {
 }
 
 // 🧮 La matemática del pedido: venta − producto − envío − empaque − IA = lo que te queda.
-// Lo que falta cargar se dice («falta»), no se inventa: así se ve qué completar para saber la ganancia real.
+// Arriba lo que te queda (grande) con el % de margen; una barra que reparte la venta en colores; y el detalle con el
+// mismo color por línea. Lo que falta cargar se dice («falta»), no se inventa. (4-dic, Rodrigo: «hazlo más bonito».)
+const NP_CSS = `
+.np{display:flex;flex-direction:column;gap:10px}
+.np-top{display:flex;align-items:flex-end;justify-content:space-between;gap:10px}
+.np-queda-k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.np-queda-v{font-size:22px;font-weight:800;line-height:1.1;margin-top:2px}
+.np-pill{font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;white-space:nowrap}
+.np-bar{display:flex;height:10px;border-radius:999px;overflow:hidden;background:var(--surface-2)}
+.np-bar span{display:block;height:100%}
+.np-rows{display:flex;flex-direction:column;gap:7px}
+.np-row{display:flex;align-items:center;gap:9px;font-size:13px}
+.np-ic{width:26px;height:26px;border-radius:8px;display:flex;align-items:center;justify-content:center;flex:0 0 auto;font-size:14px}
+.np-k{flex:1;min-width:0;color:var(--text)}
+.np-k small{display:block;font-size:11px;color:var(--faint)}
+.np-v{font-variant-numeric:tabular-nums;white-space:nowrap}
+.np-falta{font-size:11px;font-weight:600;color:var(--amber);background:color-mix(in srgb,var(--amber) 14%,transparent);padding:2px 8px;border-radius:999px}
+.np-nota{font-size:11px;color:var(--faint);line-height:1.4}`;
+let _npCss = false;
+function cssNp() {
+  if (_npCss || typeof document === "undefined") return;
+  _npCss = true;
+  const st = document.createElement("style"); st.textContent = NP_CSS; document.head.appendChild(st);
+}
 export function numerosPedidoHtml(o, ia) {
   if (!o) return "";
+  cssNp();
   const s = o.shipping || {}, cur = o.currency || "PEN";
   const bumps = (o.order_bumps || []).reduce((a, b) => a + (Number(b?.precio) || 0), 0);
   const venta = (Number(o.amount) || 0) + bumps;
   const fisico = !!(s.zona || s.sede || s.direccion || s.ciudad);
-  const filas = [];
-  let queda = venta, falta = [];
-  const fila = (k, v, extra = "") => filas.push(`<div class="kv"><span class="k">${esc(k)}</span><span class="v">${v}${extra}</span></div>`);
-  fila("Venta", `<b>${esc(fmt(venta, cur))}</b>`);
-  const cp = s.costo_producto;
-  if (cp != null && cp !== "") { queda -= Number(cp) || 0; fila("Producto (lo que te costó)", `− ${esc(fmt(Number(cp) || 0, cur))}`); }
-  else { falta.push("costo del producto"); fila("Producto (lo que te costó)", `<span style="color:var(--amber)">falta</span>`); }
-  if (fisico) {
-    if (s.flete != null && s.flete !== "") { queda -= Number(s.flete) || 0; fila("Envío", `− ${esc(fmt(Number(s.flete) || 0, cur))}`); }
-    else { falta.push("envío"); fila("Envío", `<span style="color:var(--faint)">se carga al despachar</span>`); }
-    const emp = Number(s.empaque) || 0;
-    if (emp > 0) { queda -= emp; fila("Empaque", `− ${esc(fmt(emp, cur))}`); }
-  }
   const iaLocal = ia ? (ia.local != null && ia.moneda === cur ? ia.local : (cur === "USD" ? ia.usd : null)) : 0;
-  if (ia && iaLocal != null) { queda -= iaLocal; fila("IA de este chat", `− ${esc(fmt(iaLocal, cur))}`, ` <span style="color:var(--faint)">(${ia.llamadas} llamadas)</span>`); }
-  else if (ia) fila("IA de este chat", `− US$ ${ia.usd.toFixed(4)}`);
-  else fila("IA de este chat", `${esc(fmt(0, cur))}`);
-  const color = queda >= 0 ? "var(--green)" : "var(--red)";
-  filas.push(`<div class="kv" style="border-top:1px solid var(--border);margin-top:4px;padding-top:6px"><span class="k"><b>Te queda${falta.length ? " (aprox.)" : ""}</b></span><span class="v"><b style="color:${color}">${esc(fmt(queda, cur))}</b></span></div>`);
-  if (falta.length) filas.push(`<div style="font-size:11px;color:var(--faint);margin-top:4px">Falta cargar: ${esc(falta.join(" y "))}. Con eso sale tu ganancia real (Editar pedido).</div>`);
-  return filas.join("");
+  // [clave, etiqueta, detalle, monto | null (falta), color, ícono]
+  const partes = [];
+  const cp = s.costo_producto;
+  partes.push(["prod", "Producto", "lo que te costó la mercadería", cp != null && cp !== "" ? Number(cp) || 0 : null, "#64748B", "box"]);
+  if (fisico) {
+    partes.push(["envio", "Envío", s.flete != null && s.flete !== "" ? "lo que pagaste al courier" : "se carga al despachar", s.flete != null && s.flete !== "" ? Number(s.flete) || 0 : null, "#F59E0B", "truck"]);
+    const emp = Number(s.empaque) || 0;
+    if (emp > 0) partes.push(["emp", "Empaque", "caja, bolsa, etiqueta", emp, "#A16207", "gift"]);
+  }
+  partes.push(["ia", "IA de este chat", ia ? `${ia.llamadas} ${ia.llamadas === 1 ? "llamada" : "llamadas"} a la IA` : "todavía nada", iaLocal == null ? null : iaLocal, "#8B5CF6", "sparkles"]);
+  const costos = partes.reduce((a, p) => a + (p[3] ?? 0), 0);
+  const queda = venta - costos;
+  const falta = partes.filter((p) => p[3] == null && p[0] !== "ia").map((p) => p[1].toLowerCase());
+  const pct = venta > 0 ? Math.round((queda / venta) * 100) : 0;
+  const cQ = queda >= 0 ? "var(--green)" : "var(--red)";
+  const seg = (v, col) => venta > 0 && v > 0 ? `<span style="width:${Math.max(1.5, (v / venta) * 100)}%;background:${col}"></span>` : "";
+  const barra = partes.map((p) => seg(p[3] ?? 0, p[4])).join("") + seg(Math.max(0, queda), "var(--green)");
+  const fila = (ic, col, k, det, v) => `<div class="np-row"><span class="np-ic" style="color:${col};background:color-mix(in srgb,${col} 14%,transparent)">${icon(ic)}</span><span class="np-k">${esc(k)}<small>${esc(det)}</small></span><span class="np-v">${v}</span></div>`;
+  const filas = [
+    fila("banknote", "var(--green)", "Venta", "lo que paga el cliente", `<b>${esc(fmt(venta, cur))}</b>`),
+    ...partes.map((p) => fila(p[5], p[4], p[1], p[2], p[3] == null ? (p[0] === "ia" && ia ? `− US$ ${ia.usd.toFixed(4)}` : `<span class="np-falta">falta</span>`) : `− ${esc(fmt(p[3], cur))}`)),
+  ].join("");
+  return `<div class="np">
+    <div class="np-top">
+      <div><div class="np-queda-k">Te queda${falta.length ? " (aprox.)" : ""}</div><div class="np-queda-v" style="color:${cQ}">${esc(fmt(queda, cur))}</div></div>
+      <span class="np-pill" style="color:${cQ};background:color-mix(in srgb,${cQ} 14%,transparent)">${pct}% de la venta</span>
+    </div>
+    <div class="np-bar" title="Cómo se reparte la venta">${barra}</div>
+    <div class="np-rows">${filas}</div>
+    ${falta.length ? `<div class="np-nota">Falta cargar ${esc(falta.join(" y "))} para la ganancia real (en «Editar pedido»).</div>` : ""}
+  </div>`;
 }
