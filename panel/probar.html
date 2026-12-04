@@ -528,10 +528,15 @@ async function loadThread(){
     ...(msgs||[]).map(m=>({ kind:"msg", ts:m.ts, data:m })),
     ...((evRes.data||[]).map(e=>({ kind:"ev", ts:e.created_at, data:e }))),
   ].sort((a,b)=> new Date(a.ts)-new Date(b.ts));
-  const t=$("thread"); t.innerHTML="";
-  items.forEach(it=> it.kind==="msg" ? renderMsg(it.data) : renderEvent(it.data));
-  t.scrollTop=t.scrollHeight;
+  // 📜 Releer el hilo no te mueve: si estabas leyendo más arriba, te quedas ahí; solo baja si ya estabas al final
+  // (4-dic, Rodrigo: «a veces se baja la barra hasta abajo» — se relee a los 0,3 y 3 s de cada mensaje).
+  const t=$("thread"); const _alFinal=alFinal(t), _antes=t.scrollTop; t.innerHTML="";
+  _pintandoHilo=true; items.forEach(it=> it.kind==="msg" ? renderMsg(it.data) : renderEvent(it.data)); _pintandoHilo=false;
+  t.scrollTop = _alFinal ? t.scrollHeight : _antes;
 }
+// ¿Está mirando el final del chat? (con un margen: a unos pocos px del fondo cuenta como «al final»)
+let _pintandoHilo=false;
+function alFinal(t){ return !t || t.scrollHeight - t.scrollTop - t.clientHeight < 120; }
 function renderEvent(e){
   const t=$("thread"); const el=document.createElement("div"); el.className="actline";
   el.innerHTML=`<span class="ai">${icon(ACT_ICON[e.tipo]||"node")}</span><span class="at">${esc(e.titulo)}</span>${e.detalle?`<span class="ad">${esc(e.detalle)}</span>`:""}<span class="atm">${fmtTime.format(new Date(e.created_at))}</span>`;
@@ -545,7 +550,7 @@ function toggleActivity(){
 // `enVivo`: la burbuja llega en el momento (realtime) → entra con animación. El
 // historial se pinta sin ella; animar todo el hilo al abrirlo marea.
 function renderMsg(m, enVivo){
-  const t=$("thread"); const el=document.createElement("div");
+  const t=$("thread"); const _abajo=alFinal(t); const el=document.createElement("div");
   el.className="msg "+(enVivo?"nueva ":"")+(m.direction==="in"?"in-m":"out-m"); el.dataset.id=m.id;
   const mh=mediaHtml(m);
   const txt=m.content?.text||m.content?.caption||m.content?.title||`[${m.type}]`;
@@ -584,7 +589,7 @@ function renderMsg(m, enVivo){
     m.content.buttons.forEach(b=>{ const chip=document.createElement("button"); chip.className="btnchip"; chip.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>'; chip.appendChild(document.createTextNode(b.title)); chip.onclick=()=>sendButton(b.id,b.title); bd.appendChild(chip); });
     t.appendChild(bd);
   }
-  t.scrollTop=t.scrollHeight;
+  if(!_pintandoHilo && (_abajo || m.direction==="in")) t.scrollTop=t.scrollHeight;
 }
 function statusLabel(s){ return {sent:"enviado",delivered:"entregado",read:"leído",failed:"falló",pending:"…"}[s]||s; }
 // Mismo criterio que la Bandeja: solo http(s)/data: llegan a un atributo (defensa contra XSS).

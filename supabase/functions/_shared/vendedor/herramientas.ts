@@ -172,9 +172,11 @@ export function coberturaEnvio(lugar: string, neg: NegocioCtx): Cobertura {
       const cuenta = new Map<string, number>(); for (const x of ts) cuenta.set(x, (cuenta.get(x) ?? 0) + 1);
       return [...cuenta.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? limpiaZona(prov);
     };
+    const nAg = (p: string) => { try { return agenciasParaOfrecer(p).filter((a) => limpiaZona(a.p) === limpiaZona(p)).length; } catch { return 0; } };
+    deRegion.sort((x, y) => nAg(y) - nAg(x));   // la ciudad con más agencias primero (Huancayo antes que Jauja)
     const cortos = deRegion.map((p) => ciudadDe(p));
     const opciones = deRegion.slice(0, 8).map((p, i) => { const c = enTitulo(cortos.filter((x) => x === cortos[i]).length > 1 ? ciudadDe(p, true) : cortos[i]); return { lugar: limpiaZona(c) === limpiaZona(p) ? c : `${c} (provincia ${enTitulo(p)})`, como_llega: "por agencia Shalom", usar: c }; });
-    return { tipo: "ambiguo", dicho, opciones, nota: `«${enTitulo(dicho)}» es la región. Pregúntale en una línea en qué ciudad está, nombrando estas (son las que tienen agencia). Cuando conteste, llama a cobertura_envio con su «usar».` };
+    return { tipo: "ambiguo", dicho, opciones, nota: `«${enTitulo(dicho)}» es la región: pregúntale con calidez en qué ciudad está y ponle las ciudades como lista para tocar, una por línea «📍 *CIUDAD*» (el «usar» de cada opción, sin la provincia). Cuando conteste, llama a cobertura_envio con su «usar».` };
   }
   if (deRegion.length === 1) return coberturaEnvio(deRegion[0], neg);
   // Barrio de Lima/Callao («Chucuito», «Huaycán»…) y, si el nombre también es un lugar de provincia, que elija.
