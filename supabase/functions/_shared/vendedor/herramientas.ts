@@ -312,6 +312,19 @@ export function agencias(ciudad: string, opts: { referencia?: string; distrito?:
     let delDistrito: Agencia[] = [];
     try { delDistrito = agenciasDeDistritoEn(opts.distrito, c); } catch { delDistrito = []; }
     if (delDistrito.length) base = delDistrito;
+    else {
+      // Su distrito no tiene oficina («Florencia de Mora», Trujillo): las más cercanas a ESE distrito, con los km.
+      // (4-dic, Probar de Rodrigo: sin esto la IA inventó «📍 Florencia de Mora — Av. América Sur».)
+      const punto = (() => { try { return puntoDeDistrito(opts.distrito!, suyas[0]?.p) ?? puntoDeDistrito(opts.distrito!); } catch { return null; } })();
+      if (punto) {
+        const orden = porCercania(suyas, punto.y, punto.x).slice(0, SEDES_CERCANAS);
+        return {
+          modo: "cercanas", ciudad: c, total_en_su_ciudad: total,
+          sedes: orden.map((x) => sedeIA(x, x.y != null && x.x != null ? kmEntre(punto.y, punto.x, x.y, x.x) : undefined)),
+          nota: `En ${opts.distrito} no hay sede de Shalom. Estas son las más cercanas (con los km): ofrécelas tal cual, sin esconder la distancia, y que elija.`,
+        };
+      }
+    }
   }
 
   // Dio una referencia (avenida, mercado, colegio) o un distrito: las más cercanas a ese punto.
@@ -349,7 +362,7 @@ export function agencias(ciudad: string, opts: { referencia?: string; distrito?:
     modo: "preguntar_zona", ciudad: c, total_en_su_ciudad: total, sedes: [], distritos: distritosDe(base),
     nota: refNoUbicada
       ? `No ubiqué «${opts.referencia}» en el mapa. Hay ${base.length} sedes: pregúntale su distrito (estos son los que tienen sede) o una avenida conocida, y le das las más cercanas.`
-      : `Hay ${base.length} sedes: no se las listes. Pregúntale en qué distrito vive o cerca de qué avenida, mercado o colegio, y le das las más cercanas.`,
+      : `Son muchas sedes: no se las listes ni le digas cuántas son. Pregúntale en qué distrito vive o cerca de qué avenida, mercado o colegio, y le das las más cercanas.`,
   };
 }
 

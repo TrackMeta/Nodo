@@ -13,7 +13,7 @@
 // valida y marca los datos completos.
 // ═════════════════════════════════════════════════════════════════
 import { agenciaExacta, agenciasParaOfrecer } from "../shalom-agencias.ts";
-import { agencias, calcularTotal, sedeDeLaLista, coberturaEnvio, type NegocioCtx, type OfertaCtx, type ProductoCtx, resumenEnvios, verProducto } from "./herramientas.ts";
+import { agencias, calcularTotal, listaDeSedes, sedeDeLaLista, coberturaEnvio, type NegocioCtx, type OfertaCtx, type ProductoCtx, resumenEnvios, verProducto } from "./herramientas.ts";
 
 export type Fuente = "cliente" | "supuesto";
 export type FichaCliente = Record<string, { valor: string; fuente: Fuente }>;
@@ -90,6 +90,7 @@ function sistema(e: EntradaCerebro): string {
     "Si pide «más información» en general, cuéntale lo más atractivo del producto en 2 o 3 líneas con otras palabras que la bienvenida (para qué le sirve, cómo se usa) y hazle una pregunta de necesidad. Nunca contestes solo «quedo atento».",
     "cobertura_envio: solo con un lugar que el cliente DIJO; nunca le pases «Lima» u otro lugar que tú supusiste. Si pregunta la demora o el pago sin decir de dónde es, contesta para Lima y para provincia (sección Envíos y pagos) y recién ahí pregúntale.",
     // (4-dic, Rodrigo: «aquí siento que explica mucho, con envío gratis es suficiente»)
+    "Si pregunta cuánto demora sin decir de dónde es, dale los dos plazos en UNA línea (Lima y provincia, de la sección Envíos y pagos) y pregúntale de dónde es.",
     "Si solo pregunta si hacen envíos (sin preguntar demora ni pago), contesta en UNA línea: sí, a todo el Perú y con envío gratis (si lo es), y pregúntale de dónde es. Nada de Lima vs. provincia, adelanto, saldo ni cómo se paga hasta que sepas su zona o te lo pregunte.",
     "Cuando ya sabes su ciudad de provincia, muéstrale de una vez sus sedes (o las más cercanas) con agencias: no le preguntes «¿quieres que te las muestre?».",
     "Sedes de Shalom: sigue lo que diga la herramienta agencias (1 sede: díselo directo; pocas: todas, una línea cada una; muchas: pregúntale su distrito o una referencia y dale las más cercanas). Cuando la herramienta devuelva distritos, nómbrale en una línea los distritos que tienen sede para que elija (sin decir cuántas sedes hay en total). Si pide ver las sedes, llama agencias con todas=true. Nunca una lista gigante. La sede la elige el CLIENTE: no la anotes hasta que escoja una.",
@@ -171,7 +172,7 @@ function validarDato(campo: string, valor: string): string | null {
 }
 
 // ── Ejecuta una herramienta (con la ficha y las acciones de este turno) ──
-function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: FichaCliente; acciones: Accion[]; montos: Set<number>; pedido: boolean; vistas?: string[]; anoto?: boolean; ultimaCiudad?: string }): unknown {
+function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: FichaCliente; acciones: Accion[]; montos: Set<number>; pedido: boolean; vistas?: string[]; anoto?: boolean; ultimaCiudad?: string; nombresVistos?: string[] }): unknown {
   const { e } = st;
   const sumarMontos = (x: any) => {
     for (const k of ["total", "adelanto", "saldo", "precio_por_unidad", "paga_al_recibir"]) if (Number.isFinite(Number(x?.[k]))) st.montos.add(Number(x[k]));
@@ -223,6 +224,8 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
         }
       }
       // Lo que vio de verdad este turno: la guardia de direcciones lo acepta.
+      for (const x of (ra?.sedes ?? [])) st.nombresVistos?.push(String(x?.nombre ?? ""), String(x?.distrito ?? ""));
+      for (const x of (ra?.distritos ?? [])) st.nombresVistos?.push(String(x?.distrito ?? ""));
       for (const x of (ra?.sedes ?? [])) st.vistas?.push(normDir(`${x?.nombre ?? ""} ${x?.direccion ?? ""} ${x?.referencia ?? ""}`));
       // Cómo mostrarlas para que salga la LISTA de WhatsApp (4-dic: los distritos salían con guiones y sin lista).
       const nS = Array.isArray(ra?.sedes) ? ra.sedes.length : 0, nD = Array.isArray(ra?.distritos) ? ra.distritos.length : 0;
@@ -237,9 +240,7 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       // Antes del pedido, el adelanto y el saldo no se explican al dar un total (4-dic: «mucha explicación»; al cerrar
       // los explica el mensaje del sistema).
       if (e.modo === "motor" && (r as any).ok && !st.pedido) { delete (r as any).como_paga; (r as any).nota = "Dale el total corto. No le expliques el adelanto ni el saldo salvo que pregunte cómo se paga: al cerrar, el sistema se lo explica."; }
-      if (e.modo === "motor" && (r as any).ok && !opcionUnica(r)) {
-        return { ...r, armable: false, nota: "El sistema solo arma pedidos de UNA de las opciones (una sola vez). Esta cantidad mezcla opciones: ofrécele la opción más cercana; si insiste en esa cantidad, pasar_a_humano para que una persona le arme el pedido." };
-      }
+      // (4-dic) Las cantidades que mezclan opciones («3» = Pack x2 + 1) ya se registran: el motor arma el principal + extras.
       return r;
     }
     case "anotar_ficha": {
@@ -248,6 +249,16 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
         const campo = String(k).toLowerCase();
         if (!(CAMPOS as readonly string[]).includes(campo)) { errores.push(`«${campo}» no es un campo de la ficha`); continue; }
         let val = String(v ?? "").trim();
+        // DNI y celular: solo el número de 8 / de 9 que empieza con 9, y tiene que estar ESCRITO tal cual por el cliente
+        // (4-dic: el lector devolvió «73024297 3» —el 3 de «3 lámparas»— y la IA anotó como DNI «97753335», su celular
+        // recortado).
+        if (campo === "dni" || campo === "celular") {
+          const re = campo === "dni" ? /(?<!\d)\d{8}(?!\d)/ : /(?<!\d)(?:51)?9\d{8}(?!\d)/;
+          const tok = (val.replace(/[\s.-]/g, (m) => (m === " " && campo === "dni" ? " " : "")).match(re) ?? [])[0];
+          if (tok) val = tok.replace(/^51(?=9\d{8}$)/, "");
+          const escrito = [e.mensaje, ...e.historial.filter((t) => t.rol === "cliente").map((t) => t.texto)].join("\n").replace(/(?<=\d)[ .-](?=\d)/g, "");
+          if (val && !new RegExp(`(?<!\\d)(?:51)?${val}(?!\\d)`).test(escrito)) { errores.push(`El ${campo === "dni" ? "DNI" : "celular"} «${val}» no aparece así en lo que escribió el cliente: no lo anotes; si falta, pídeselo.`); continue; }
+        }
         const err = validarDato(campo, val.toLowerCase());
         if (err) { errores.push(err); continue; }
         // La sede tiene que ser UNA oficina exacta (piloto 4-dic: anotó «Cayma», donde hay 2, eligiendo por el cliente).
@@ -265,6 +276,8 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
           val = ag.l;
         }
         if (campo === "nombre") val = nombreBonito(val);   // «percy rodrigo flores nuñez» → «Percy Rodrigo Flores Nuñez» (4-dic)
+        // …y un nombre que es solo el comienzo del que ya teníamos («Percy» de «Percy Rodrigo Flores Nuñez») no lo pisa.
+        if (campo === "nombre" && st.ficha.nombre?.valor && st.ficha.nombre.valor.toLowerCase().startsWith(val.toLowerCase()) && val.length < st.ficha.nombre.valor.length) continue;
         st.ficha[campo] = { valor: campo === "zona" ? val.toLowerCase() : val, fuente: args?.fuente === "supuesto" ? "supuesto" : "cliente" };
         st.anoto = true;
         // La sede validada trae su ciudad: si faltaba, queda anotada.
@@ -287,7 +300,6 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       sumarMontos(t);
       if (!(t as any).ok) return { ok: false, nota: (t as any).nota };
       const unica = opcionUnica(t);
-      if (e.modo === "motor" && !unica) return { ok: false, nota: "Esa cantidad mezcla opciones y el sistema no la puede armar sola: ofrécele la opción más cercana o pasar_a_humano." };
       const cob = coberturaEnvio(zona === "lima" ? f("distrito") : f("ciudad"), e.neg) as any;
       st.pedido = true;
       const resumen = { producto: e.producto.nombre, ...t, zona, ...Object.fromEntries(req.map((k) => [k, f(k)])), ...(zona === "lima" ? { entrega: cob?.entrega?.dia ? `${cob.entrega.dia}${cob.entrega.horario ? `, de ${cob.entrega.horario}` : ""}` : "", paga: "al recibir" } : { plazo: cob?.entrega?.plazo ?? "" }) };
@@ -327,12 +339,40 @@ function normDir(s: string): string {
     .replace(/\bavenida\b|\bavda\b/g, "av").replace(/\bjiron\b/g, "jr").replace(/\bprolongacion\b/g, "prol")
     .replace(/\b(n|nro|no|numero)\b/g, " ").replace(/\s+/g, " ").trim();
 }
-function revisar(texto: string, st: { e: EntradaCerebro; ficha: FichaCliente; montos: Set<number>; acciones: Accion[]; vistas?: string[]; anoto?: boolean }): string[] {
+function revisar(texto: string, st: { e: EntradaCerebro; ficha: FichaCliente; montos: Set<number>; acciones: Accion[]; vistas?: string[]; anoto?: boolean; ultimaCiudad?: string; nombresVistos?: string[] }): string[] {
   const v: string[] = [];
+  // Cada «📍 *NOMBRE*» tiene que ser una sede o un distrito REAL de su ciudad (4-dic, Probar de Rodrigo: inventó
+  // «📍 *Florencia de Mora* — Av. América Sur» y «📍 *Trujillo* — Av. América Norte», y salieron como botones).
+  {
+    const n = (x: string) => normDir(String(x ?? "").replace(/\(.*?\)/g, " "));
+    const reales = new Set<string>((st.nombresVistos ?? []).map(n).filter(Boolean));
+    for (const lugar of [st.ficha.ciudad?.valor, st.ultimaCiudad, st.ficha.distrito?.valor]) {
+      if (!lugar) continue;
+      for (const a of listaDeSedes(lugar).ags) { reales.add(n(a.l)); reales.add(n(a.t)); }
+    }
+    for (const m of texto.matchAll(/^\s*📍\s*\*([^*\n]+)\*/gmu)) {
+      const nom = n(m[1]);
+      if (nom && ![...reales].some((r) => r === nom || r.startsWith(nom + " ") || nom.startsWith(r + " "))) {
+        v.push(`Pusiste «${m[1].trim()}» como sede, y no es una sede real de su ciudad: ninguna sede real se llama así. Las sedes salen SOLO de la herramienta agencias: usa las que te devuelva (nombre tal cual).`);
+        break;
+      }
+    }
+  }
   // «Ya anoté la sede» sin haber anotado nada (4-dic, Cusco: dijo «ya anoté AV PACHACUTEC» sin llamar a anotar_ficha →
   // la sede no quedó y la foto de la sede no salió).
   if (!st.anoto && /(?<![\p{L}])(anot[eé]|anotad[oa]s?|lo apunt[eé]|qued[oó] registrad)(?![\p{L}])/iu.test(texto)) {
     v.push("Dices que anotaste un dato pero no lo guardaste: llama a anotar_ficha con ese dato (o no digas que lo anotaste).");
+  }
+  // Lista de precios incompleta sin que haya elegido cantidad (4-dic: a «¿cuánto está?» puso solo «🔹 1 lámpara — S/ 79 ⭐»
+  // y el cliente tuvo que preguntar «¿no hay promociones?»).
+  {
+    const nOps = verProducto(st.e.producto, st.e.neg, st.e.oferta).opciones.length;
+    const nLista = (texto.match(/^\s*🔹/gmu) ?? []).length;
+    if (!st.ficha.cantidad?.valor && nLista > 0 && nLista < nOps) {
+      v.push(`Mostraste ${nLista} de las ${nOps} opciones de precio. Si no eligió cuántas, muéstrale TODAS (una línea 🔹 por opción) y no calcules el total de una sola.`);
+    } else if (!st.ficha.cantidad?.valor && nLista > 0 && /^\s*\*?(total:?\s*)?\*?S\/\s?\d+(?:[.,]\d{1,2})?\*?\s*$/imu.test(texto)) {
+      v.push("Debajo de la lista de precios pusiste un total suelto, y todavía no eligió cuántas: quítalo.");
+    }
   }
   if (NOMBRES_TOOLS.some((n) => texto.includes(n))) {
     v.push("Escribiste el nombre de una herramienta dentro del mensaje. Las herramientas se LLAMAN, no se escriben: llámala de verdad y deja en el mensaje solo lo que lee el cliente.");
@@ -414,7 +454,7 @@ async function extraerDatos(e: EntradaCerebro, ultimoBot: string): Promise<Recor
       model, temperature: 0, max_tokens: 150,
       response_format: { type: "json_schema", json_schema: { name: "datos", strict: true, schema: ESQUEMA_DATOS } },
       messages: [
-        { role: "system", content: "Lees el ÚLTIMO mensaje de un cliente de una tienda por WhatsApp y sacas SOLO los datos que él da ahí, tal cual. cantidad = cuántas unidades quiere; cantidad_decidida = true solo si la está pidiendo o confirmando («quiero 2», «2 unidades», «sí, 2», «dame 1»), false si solo pregunta precios («¿cuánto son 2?»). Si contesta «sí» a una pregunta del bot que proponía una cantidad, esa es la cantidad (decidida). nombre = su nombre completo; celular y dni si los da; direccion SOLO si es una dirección de calle (avenida, jirón, calle, mz, lote, número), nunca una ciudad o distrito suelto; referencia SOLO si da una referencia de su dirección de entrega («cerca del mercado», «frente al colegio»), nunca su ciudad, su distrito ni lo que contesta a una pregunta de «¿de cuál?». Lo que no dice, null. Nunca inventes." },
+        { role: "system", content: "Lees el ÚLTIMO mensaje de un cliente de una tienda por WhatsApp y sacas SOLO los datos que él da ahí, tal cual. El mensaje anterior del bot es solo contexto: nunca copies datos de ahí (por ejemplo, el nombre con el que el bot lo saludó). cantidad = cuántas unidades quiere; cantidad_decidida = true solo si la está pidiendo o confirmando («quiero 2», «2 unidades», «3 lámparas», «sí, 2», «dame 1», o la cantidad suelta dentro de un mensaje con sus datos), false si solo pregunta precios («¿cuánto son 2?»). Si contesta «sí» a una pregunta del bot que proponía una cantidad, esa es la cantidad (decidida). nombre = su nombre completo; celular y dni si los da; direccion SOLO si es una dirección de calle (avenida, jirón, calle, mz, lote, número), nunca una ciudad o distrito suelto; referencia SOLO si da una referencia de su dirección de entrega («cerca del mercado», «frente al colegio»), nunca su ciudad, su distrito ni lo que contesta a una pregunta de «¿de cuál?». Lo que no dice, null. Nunca inventes." },
         { role: "user", content: `Mensaje anterior del bot: «${ultimoBot.slice(0, 600)}»\nMensaje del cliente: «${e.mensaje.slice(0, 600)}»` },
       ],
     }),
@@ -442,7 +482,7 @@ async function llamar(e: EntradaCerebro, messages: any[], conHerramientas: boole
 }
 
 export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebro> {
-  const st = { e, ficha: { ...e.ficha } as FichaCliente, acciones: [] as Accion[], montos: new Set<number>(), pedido: !!e.pedidoCreado, vistas: [] as string[], anoto: false, ultimaCiudad: "" };
+  const st = { e, ficha: { ...e.ficha } as FichaCliente, acciones: [] as Accion[], montos: new Set<number>(), pedido: !!e.pedidoCreado, vistas: [] as string[], anoto: false, ultimaCiudad: "", nombresVistos: [] as string[] };
   const trazas: string[] = [];
   const fichaTexto = () => Object.keys(st.ficha).length
     ? Object.entries(st.ficha).map(([k, v]) => `${k}: ${v.valor}${v.fuente === "supuesto" ? " (supuesto, confírmalo)" : ""}`).join(" · ")
@@ -463,6 +503,16 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
         const v = (dx as any)?.[k];
         if (v == null || String(v).trim() === "") continue;
         if (k === "cantidad" && !(dx as any)?.cantidad_decidida) continue;   // «¿cuánto son 2?» pregunta, no decide
+        // Un nombre más corto que el que ya teníamos no lo pisa (4-dic: mandó solo su celular y el lector tomó «Percy»
+        // del mensaje del bot; el pedido salió a nombre de «Percy» en vez de «Percy Rodrigo Flores Nuñez»).
+        if (k === "nombre") {
+          const ya = String(st.ficha.nombre?.valor ?? "").trim();
+          const nuevoN = String(v).trim().split(/\s+/);
+          if (ya && nuevoN.length < ya.split(/\s+/).length) continue;
+          if (!e.mensaje.toLowerCase().includes(nuevoN[0].toLowerCase())) continue;   // tiene que estar en SU mensaje
+        }
+        // En provincia no hay dirección: «AV TAHUANTINSUYO» era el nombre de la sede (4-dic).
+        if ((k === "direccion" || k === "referencia") && st.ficha.zona?.valor === "provincia") continue;
         datos[k] = String(v).trim();
       }
       if (Object.keys(datos).length) {
@@ -485,7 +535,7 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
   const messages: any[] = [
     { role: "system", content: sistema(e) },
     ...e.historial.slice(-16).map((t) => ({ role: t.rol === "cliente" ? "user" : "assistant", content: t.texto })),
-    { role: "system", content: `Ficha del cliente ahora (ya incluye lo que dio en su último mensaje): ${fichaTexto()}${st.pedido ? " · PEDIDO YA CREADO" : ` · ${faltanTexto()}`}${avisoDatos}` },
+    { role: "system", content: `Ficha del cliente ahora (ya incluye lo que dio en su último mensaje): ${fichaTexto()}${st.pedido ? (e.esperandoAdelanto ? " · PEDIDO YA CREADO y FALTA QUE PAGUE EL ADELANTO: los datos de pago YA se le mandaron arriba (no le ofrezcas mandarlos; si los pide de nuevo, pedir_datos_pago). El pedido NO está confirmado hasta que pague: si escribe, recuérdale con cariño que mande la captura del adelanto." : " · PEDIDO YA CREADO") : ` · ${faltanTexto()}`}${avisoDatos}` },
     { role: "user", content: e.mensaje },
   ];
   // La conversación con herramientas: la usan la respuesta y también las correcciones (4-dic: corrigiendo SIN

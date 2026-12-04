@@ -2195,7 +2195,7 @@ export async function crearVentaManual(
       }
       const { data: ob } = await db.from("orders").select("order_bumps").eq("id", orderId).maybeSingle();
       for (const b of ((ob as any)?.order_bumps ?? [])) {
-        if (b?.product_id && b?.digital !== true && !b?.stock_pendiente) mov.push({ product_id: b.product_id, key: b.stock_key || "_", unidades: 1 });
+        if (b?.product_id && b?.digital !== true && !b?.stock_pendiente) mov.push({ product_id: b.product_id, key: b.stock_key || "_", unidades: Number(b?.unidades) || 1 });
       }
       if (mov.length) {
         if (estado === "esperando_adelanto") {
@@ -12564,6 +12564,14 @@ async function crearPedido(db: SupabaseClient, run: Run, a: any, ctx: any) {
     // mensaje, el pedido se creó dos turnos después —al dar el nombre— y el teléfono se
     // perdió igual. Es la cuarta vez que este mismo patrón muerde (detectarOpcion, los
     // datos de pago, los huecos de ficha): `last_input` es solo el último mensaje.
+    // 📱 El celular que el cliente DIO (campo «telefono», que buildContext no pone en ctx porque esa clave es la del
+    // número de WhatsApp) manda sobre el número del contacto: es el que dio para que lo llamen. Sin esto, un número
+    // dado sin la palabra «celular» («percy… / 977533352 / 73024297») no llegaba al pedido (4-dic, Probar: pedido sin
+    // celular; con un cliente real salía el de WhatsApp aunque hubiera dado otro).
+    {
+      const _dado = String(await leerCampoContacto(db, run.contact_id, "telefono")).replace(/\D/g, "").replace(/^51(?=9\d{8}$)/, "");
+      if (/^9\d{8}$/.test(_dado)) ship.tel = _dado;
+    }
     if (!String(ship.tel ?? "").trim()) {
       let _txt = String(ctx.last_input ?? "");
       try {
@@ -12989,7 +12997,7 @@ async function crearPedido(db: SupabaseClient, run: Run, a: any, ctx: any) {
         }
         const { data: obRow } = await db.from("orders").select("order_bumps").eq("id", (ord as any).id).maybeSingle();
         for (const b of ((obRow as any)?.order_bumps ?? [])) {
-          if (b?.product_id && b?.digital !== true && !b?.stock_pendiente) mov.push({ product_id: b.product_id, key: b.stock_key || "_", unidades: 1 });
+          if (b?.product_id && b?.digital !== true && !b?.stock_pendiente) mov.push({ product_id: b.product_id, key: b.stock_key || "_", unidades: Number(b?.unidades) || 1 });
         }
         if (mov.length) {
           // Provincia esperando el adelanto: NO se aparta stock todavía — no le
@@ -23057,6 +23065,8 @@ const RE_DOS_DESTINOS = new RegExp(
 type ComboItem = {
   product_id: string; producto: string; nombre: string;
   version_id: string | null; precio: number | null;
+  // (4-dic) Físico del MISMO producto («Pack x2 + 1 lámpara» = 3): va como extra físico, con sus unidades para el stock.
+  fisico?: boolean; unidades?: number;
   versiones?: Array<{ id: string; nombre: string; precio: number }>;
 };
 function comboDe(run: Run): ComboItem[] {
@@ -23260,14 +23270,18 @@ async function adjuntarCombo(db: SupabaseClient, run: Run, orderId: string): Pro
     const { data: o } = await db.from("orders").select("order_bumps").eq("id", orderId).maybeSingle();
     const bumps = (((o as any)?.order_bumps ?? []) as any[]).slice();
     let cambio = false;
+    const vistos = new Map<string, number>();
     for (const i of combo) {
-      if (bumps.some((b) => b?.combo && b.version_id === i.version_id)) continue;
+      // Idempotente: la N-ésima vez que aparece una versión en el combo se suma solo si el pedido tiene menos de N
+      // extras de esa versión (en físico puede repetirse: 6 lámparas = pack + pack + pack).
+      const n = (vistos.get(String(i.version_id)) ?? 0) + 1; vistos.set(String(i.version_id), n);
+      if (bumps.filter((b) => b?.combo && b.version_id === i.version_id).length >= n) continue;
       let costo = 0;
       try {
         const { data: v } = await db.from("product_versions").select("costo").eq("id", i.version_id!).maybeSingle();
         const cv = Number((v as any)?.costo); if (Number.isFinite(cv)) costo = cv;
       } catch (_) { /* sin costo → 0 */ }
-      bumps.push({ combo: true, nombre: i.nombre, precio: Number(i.precio), costo, digital: true,
+      bumps.push({ combo: true, nombre: i.nombre, precio: Number(i.precio), costo, digital: !i.fisico, ...(i.fisico ? { unidades: Number(i.unidades) || 1 } : {}),
         version_id: i.version_id, product_id: i.product_id, stock_key: "_", entregado: false });
       cambio = true;
     }
@@ -24747,9 +24761,14 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
   const filas = ((msgs ?? []) as any[]).slice().reverse();
   const textoDe = (m: any) => String(m?.content?.text ?? m?.content?.caption ?? "").trim()
     || (m?.direction === "in" ? `[mandó ${m?.type === "image" ? "una imagen" : m?.type === "audio" ? "un audio" : m?.type === "location" ? "su ubicación" : "un archivo"}]` : `[${m?.type ?? "archivo"}]`);
+  // Solo se descarta el mensaje que es ÚNICAMENTE la palabra clave o la frase del anuncio; los demás van ENTEROS.
+  // (4-dic, Probar de Rodrigo: quitarle la clave «lampara» a todo dejaba «3 lamparas» en «3 s» —se perdía la cantidad—
+  // y pegaba los renglones: el DNI quedaba junto al celular y ya no se reconocía.)
   const limpiaCliente = (t: string) => {
     if (esPrellenadoDeAnuncio(t)) return "";
-    return kws.slice().sort((a, b) => b.length - a.length).reduce((acc, k) => sinLaPalabraClave(acc, k), t).trim();
+    const sin = kws.slice().sort((a, b) => b.length - a.length).reduce((acc, k) => sinLaPalabraClave(acc, k), t)
+      .replace(/^[\s¡!¿?.,:;-]*(hola|buenas|buenos d[ií]as|buenas tardes|buenas noches)?[\s¡!¿?.,:;-]*$/iu, "").trim();
+    return sin ? t.trim() : "";
   };
   let ultOut = -1;
   for (let i = filas.length - 1; i >= 0; i--) if (filas[i]?.direction === "out") { ultOut = i; break; }
@@ -24778,11 +24797,25 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
   if (zonaCtx === "provincia") { pon("ciudad", ctx.ciudad); pon("sede", run.vars?.sede ?? ctx.sede); }
   pon("nombre", ctx.nombre_completo);
   // El número de WhatsApp sirve para el courier, pero que lo confirme (puede preferir otro).
-  const cel = _v3Celular(ctx.telefono);
-  if (cel) pon("celular", cel, String(ctx.telefono ?? "").trim() === String((ctx as any).wa_id ?? "").trim() ? "supuesto" : "cliente");
+  // El celular que DIO el cliente vive en el campo «telefono», pero buildContext no lo pone en ctx (esa clave es del
+  // número de WhatsApp del contacto). Sin leerlo acá, el cerebro lo olvidaba en cada mensaje y lo pedía otra vez
+  // (4-dic, Probar de Rodrigo: 5 veces «solo falta tu celular» → «asuuuu ya te dije mi celular»).
+  let celDado = "";
+  try {
+    const { data: fv } = await db.from("contact_field_values").select("value, custom_fields!inner(key)")
+      .eq("contact_id", run.contact_id).eq("custom_fields.key", "telefono").limit(1).maybeSingle();
+    celDado = _v3Celular((fv as any)?.value);
+  } catch (_) { /* sin campo → el de WhatsApp */ }
+  const celWa = _v3Celular(ctx.telefono);
+  if (celDado) pon("celular", celDado, "cliente");
+  else if (celWa) pon("celular", celWa, "supuesto");   // el de WhatsApp: que lo confirme
   if (_v3SoloDig(ctx.dni).length === 8) pon("dni", _v3SoloDig(ctx.dni));
   pon("direccion", ctx.direccion); pon("referencia", ctx.referencia);
-  if (String(ctx.opcion_id ?? run.vars?.opcion_id ?? "").trim() && Number(ctx.cantidad) >= 1) pon("cantidad", String(ctx.cantidad));
+  if (String(ctx.opcion_id ?? run.vars?.opcion_id ?? "").trim() && Number(ctx.cantidad) >= 1) {
+    // (con extras físicos del mismo producto, la cantidad es la principal + las de los extras: «Pack x2 + 1» = 3)
+    const extrasU = (((run.vars as any)?._combo ?? []) as any[]).filter((i) => i?.fisico).reduce((s, i) => s + (Number(i.unidades) || 1), 0);
+    pon("cantidad", String(Number(ctx.cantidad) + extrasU));
+  }
   pon("para_que", (run.vars as any)?._v3_para_que);
 
   const pedidoCreado = String(ctx.pedido_creado ?? "") === "si";
@@ -24843,21 +24876,40 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
     if (cambio(k)) { await set(campo, nuevo(k)); cambios.push(`${campo}: ${nuevo(k) || "(borrado)"}`); }
   }
   if (cambio("para_que")) (run.vars as any)._v3_para_que = nuevo("para_que");
-  // Cantidad → la versión que la cumple (UNA versión: lo que sabe registrar el pedido).
-  const opcionDeCant = (n: number) => {
+  // Cantidad → la versión principal y, si mezcla opciones («3» = Pack x2 + 1 lámpara), el resto como EXTRAS del mismo
+  // pedido (run.vars._combo, físico): precioEsperado suma el total, el pedido nace con el principal y los extras entran
+  // como order_bumps con sus unidades para el stock. (4-dic, Probar de Rodrigo: «ok dale» a pack + 1 y el bot daba
+  // vueltas porque no sabía registrarlo.)
+  const armarDeCant = (n: number): { principal: any; extras: any[] } | null => {
     const t: any = calcularTotal(producto as any, n, { oferta });
-    const c = Array.isArray(t?.combinacion) ? t.combinacion : [];
-    return t?.ok && c.length === 1 && Number(c[0].veces) === 1 ? (producto.versiones as any[]).find((v) => v.id === c[0].opcion_id) ?? null : null;
+    const c = (Array.isArray(t?.combinacion) ? t.combinacion : []) as any[];
+    if (!t?.ok || !c.length) return null;
+    const vers = producto.versiones as any[];
+    const unidades: any[] = [];
+    for (const x of c) for (let k = 0; k < Number(x.veces); k++) unidades.push({ v: vers.find((v) => v.id === x.opcion_id), precio: Number(x.precio) });
+    if (unidades.some((u) => !u.v)) return null;
+    unidades.sort((a, b) => b.precio - a.precio);   // la más cara es la principal
+    return { principal: unidades[0].v, extras: unidades.slice(1) };
   };
   const accPedido = r.acciones.find((a) => a.tipo === "crear_pedido");
   const nCant = Number(_v3SoloDig(nuevo("cantidad")));
   if ((cambio("cantidad") || accPedido) && nCant >= 1) {
-    const op = (accPedido?.datos as any)?.opcion_id ? (producto.versiones as any[]).find((v) => v.id === (accPedido!.datos as any).opcion_id) : opcionDeCant(nCant);
-    if (op && op.id !== String(ctx.opcion_id ?? run.vars?.opcion_id ?? "")) {
-      run.vars.opcion_id = op.id; ctx.opcion_id = op.id;
-      await set("opcion_id", op.id); await set("opcion_elegida", op.nombre);
+    const arm = armarDeCant(nCant);
+    if (arm) {
+      const op = arm.principal;
+      if (op.id !== String(ctx.opcion_id ?? run.vars?.opcion_id ?? "")) {
+        run.vars.opcion_id = op.id; ctx.opcion_id = op.id;
+        await set("opcion_id", op.id); await set("opcion_elegida", op.nombre);
+        cambios.push(`opción ${op.nombre}`);
+      }
       delete (run.vars as any)._cant_pres;
-      cambios.push(`opción ${op.nombre}`);
+      if (arm.extras.length) {
+        (run.vars as any)._combo = arm.extras.map((u) => ({
+          product_id: producto.id, producto: producto.nombre, nombre: u.v.nombre, version_id: u.v.id, precio: u.precio,
+          fisico: true, unidades: Math.max(1, Number(u.v.cantidad) || 1),
+        }));
+        cambios.push(`+ ${arm.extras.map((u) => u.v.nombre).join(" + ")}`);
+      } else delete (run.vars as any)._combo;
     }
   }
   // Cerró la venta: el flujo crea el pedido (Lima: confirmación; provincia: adelanto).
