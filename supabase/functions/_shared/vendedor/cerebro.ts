@@ -175,6 +175,15 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       else if (r?.tipo === "lima_sin_distrito") anota("zona", "lima");
       else if (r?.tipo === "provincia") { anota("zona", "provincia"); anota("ciudad", r.lugar); delete st.ficha.distrito; delete st.ficha.direccion; }
       else if (r?.tipo === "lima_sin_reparto") anota("distrito", r.distrito);
+      // Provincia con UNA sola sede: queda anotada en este mismo turno y va en la respuesta (4-dic, Andahuaylas: se
+      // anotaba recién al mensaje siguiente y mientras tanto preguntaba «¿quieres que te diga la dirección?»).
+      if (r?.tipo === "provincia" && Number(r?.agencias_en_su_zona) === 1 && !st.ficha.sede && !st.pedido) {
+        const ra: any = ejecutar("agencias", { ciudad: r.lugar }, st);
+        if (st.ficha.sede && ra?.sedes?.[0]) {
+          r.sede_unica = ra.sedes[0];
+          r.nota = "Tiene UNA sola sede de Shalom y ya quedó anotada: díselo directo en este mensaje con su dirección (no le preguntes si la quiere ver).";
+        }
+      }
       return r;
     }
     case "agencias": {
@@ -188,6 +197,17 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       }
       if (ciudad) st.ultimaCiudad = ciudad;
       const ra: any = agencias(ciudad, { distrito: args?.distrito, referencia: args?.referencia, todas: !!args?.todas });
+      // UNA sola sede en su ciudad: no hay nada que elegir → queda anotada y se le dice directo (4-dic, Andahuaylas:
+      // «Solo hay 1 agencia, ¿quieres que te confirme el nombre?» y nunca la anotó; el bot de siempre la sella sola).
+      if (ra?.modo === "una" && Array.isArray(ra.sedes) && ra.sedes.length === 1 && !st.pedido) {
+        const unica = sedeDeLaLista(String(ra.sedes[0]?.nombre ?? ""), ciudad);
+        if (unica) {
+          st.ficha.sede = { valor: unica.l, fuente: "cliente" };
+          if (!st.ficha.ciudad) st.ficha.ciudad = { valor: ciudad, fuente: "cliente" };
+          st.anoto = true;
+          ra.nota = "Es la ÚNICA sede de su ciudad y ya quedó anotada: díselo directo con su dirección (no le preguntes si la quiere ver ni si la confirma).";
+        }
+      }
       // Lo que vio de verdad este turno: la guardia de direcciones lo acepta.
       for (const x of (ra?.sedes ?? [])) st.vistas?.push(normDir(`${x?.nombre ?? ""} ${x?.direccion ?? ""} ${x?.referencia ?? ""}`));
       // Cómo mostrarlas para que salga la LISTA de WhatsApp (4-dic: los distritos salían con guiones y sin lista).
@@ -257,7 +277,7 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       if (e.modo === "motor") {
         return { ok: true, resumen, siguiente: zona === "lima"
           ? "Listo: el sistema le manda AHORA la confirmación con el resumen, el día de entrega y que paga al recibir. No repitas el resumen ni los montos: escribe a lo más una línea corta (o responde si te preguntó algo más)."
-          : "Listo: el sistema le manda AHORA los datos para el adelanto y cómo se paga el saldo. Escribe solo una línea corta confirmando el pedido (producto, total y sede), sin datos de pago y sin preguntas." };
+          : "Listo: el sistema le manda AHORA los datos para el adelanto y cómo se paga el saldo. Escribe solo una línea corta confirmando el pedido (producto, total y sede), sin datos de pago, sin preguntas y sin hablar del adelanto ni de plazos: el mensaje del sistema lo explica justo después (el adelanto se paga AHORA)." };
       }
       return { ok: true, resumen, siguiente: zona === "lima" ? "Confírmale el pedido con su resumen (producto, total, dirección, día de entrega) y que paga al recibir." : "Confírmale el resumen y llama a pedir_datos_pago para el adelanto." };
     }
@@ -356,6 +376,38 @@ function revisar(texto: string, st: { e: EntradaCerebro; ficha: FichaCliente; mo
   return v;
 }
 
+// ── Lector de datos del mensaje (salida estructurada, barato) ──
+const ESQUEMA_DATOS = {
+  type: "object", additionalProperties: false,
+  properties: {
+    cantidad: { type: ["integer", "null"] },
+    cantidad_decidida: { type: "boolean" },
+    nombre: { type: ["string", "null"] }, celular: { type: ["string", "null"] }, dni: { type: ["string", "null"] },
+    direccion: { type: ["string", "null"] }, referencia: { type: ["string", "null"] },
+  },
+  required: ["cantidad", "cantidad_decidida", "nombre", "celular", "dni", "direccion", "referencia"],
+};
+async function extraerDatos(e: EntradaCerebro, ultimoBot: string): Promise<Record<string, unknown>> {
+  const model = "gpt-4.1-mini";
+  const r = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${e.apiKey}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      model, temperature: 0, max_tokens: 150,
+      response_format: { type: "json_schema", json_schema: { name: "datos", strict: true, schema: ESQUEMA_DATOS } },
+      messages: [
+        { role: "system", content: "Lees el ÚLTIMO mensaje de un cliente de una tienda por WhatsApp y sacas SOLO los datos que él da ahí, tal cual. cantidad = cuántas unidades quiere; cantidad_decidida = true solo si la está pidiendo o confirmando («quiero 2», «2 unidades», «sí, 2», «dame 1»), false si solo pregunta precios («¿cuánto son 2?»). Si contesta «sí» a una pregunta del bot que proponía una cantidad, esa es la cantidad (decidida). nombre = su nombre completo; celular y dni si los da; direccion SOLO si es una dirección de calle (avenida, jirón, calle, mz, lote, número), nunca una ciudad o distrito suelto; referencia si la da. Lo que no dice, null. Nunca inventes." },
+        { role: "user", content: `Mensaje anterior del bot: «${ultimoBot.slice(0, 600)}»\nMensaje del cliente: «${e.mensaje.slice(0, 600)}»` },
+      ],
+    }),
+  });
+  const d = await r.json();
+  if (!r.ok) throw new Error(`extraer ${r.status}`);
+  const u = d?.usage ?? {};
+  if (e.anotarUso) await e.anotarUso(model, Number(u.prompt_tokens ?? 0), Number(u.completion_tokens ?? 0), Number(u?.prompt_tokens_details?.cached_tokens ?? 0)).catch(() => {});
+  return JSON.parse(String(d?.choices?.[0]?.message?.content ?? "{}"));
+}
+
 // ── Llamada al proveedor ──
 async function llamar(e: EntradaCerebro, messages: any[], conHerramientas: boolean, pedido = false): Promise<any> {
   const model = e.model || "gpt-4.1-mini";
@@ -380,10 +432,42 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
   // Qué falta para el pedido: con todo completo, se le dice que lo cree (examen 3-dic: tenía todos los datos de Lima y
   // escribió «tu pedido está en proceso» sin crearlo).
   const faltanTexto = () => faltanPara(st.ficha);
+  // 🧾 Antes de contestar: lo que el cliente DIO en este mensaje queda anotado, aunque la IA principal se olvide de
+  // llamar a anotar_ficha (4-dic, Probar de Rodrigo: «2 unidades» → «anoté 2 unidades» sin anotarlo → «¿quieres 2?» →
+  // «si ya te dije 2 unidades, ¿qué no entiendes?»). Lo decide una IA (no una lista de palabras) y se valida igual.
+  let avisoDatos = "";
+  if (!st.pedido) {
+    try {
+      const ult = [...e.historial].reverse().find((t) => t.rol === "bot")?.texto ?? "";
+      const dx = await extraerDatos(e, ult);
+      const datos: Record<string, string> = {};
+      for (const k of ["cantidad", "nombre", "celular", "dni", "direccion", "referencia"] as const) {
+        const v = (dx as any)?.[k];
+        if (v == null || String(v).trim() === "") continue;
+        if (k === "cantidad" && !(dx as any)?.cantidad_decidida) continue;   // «¿cuánto son 2?» pregunta, no decide
+        datos[k] = String(v).trim();
+      }
+      if (Object.keys(datos).length) {
+        const res = ejecutar("anotar_ficha", { datos, fuente: "cliente" }, st);
+        trazas.push(`🧾 datos del mensaje: ${JSON.stringify(datos)} → ${JSON.stringify((res as any)?.errores ?? "ok")}`);
+        if ((res as any)?.errores?.length) avisoDatos = ` · OJO con lo que dio en este mensaje: ${(res as any).errores.join(" ")}`;
+      }
+    } catch (err) { trazas.push(`🧾 no se pudieron leer los datos: ${String((err as any)?.message ?? err).slice(0, 120)}`); }
+  }
+  // 📍 Ciudad con UNA sola sede y todavía sin sede: queda anotada y se le dice directo (4-dic, Andahuaylas: la IA no
+  // consultaba agencias y preguntaba «¿quieres que te confirme la sede?» turno tras turno).
+  if (!st.pedido && st.ficha.zona?.valor === "provincia" && st.ficha.ciudad?.valor && !st.ficha.sede) {
+    const ra: any = ejecutar("agencias", { ciudad: st.ficha.ciudad.valor }, st);
+    if ((st.ficha as any).sede && ra?.sedes?.[0]) {
+      const s0 = ra.sedes[0];
+      trazas.push(`📍 única sede de ${st.ficha.ciudad.valor}: ${(st.ficha as any).sede?.valor}`);
+      avisoDatos += ` · La ÚNICA sede de Shalom en su ciudad es ${s0.nombre} (${[s0.direccion, s0.referencia].filter(Boolean).join(", ")}) y ya quedó anotada: si todavía no se la dijiste, díselo directo en este mensaje (sin preguntarle si la quiere ver).`;
+    }
+  }
   const messages: any[] = [
     { role: "system", content: sistema(e) },
     ...e.historial.slice(-16).map((t) => ({ role: t.rol === "cliente" ? "user" : "assistant", content: t.texto })),
-    { role: "system", content: `Ficha del cliente ahora: ${fichaTexto()}${st.pedido ? " · PEDIDO YA CREADO" : ` · ${faltanTexto()}`}` },
+    { role: "system", content: `Ficha del cliente ahora (ya incluye lo que dio en su último mensaje): ${fichaTexto()}${st.pedido ? " · PEDIDO YA CREADO" : ` · ${faltanTexto()}`}${avisoDatos}` },
     { role: "user", content: e.mensaje },
   ];
   // La conversación con herramientas: la usan la respuesta y también las correcciones (4-dic: corrigiendo SIN

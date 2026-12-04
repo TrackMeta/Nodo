@@ -24365,7 +24365,16 @@ async function datosPagoTexto(db: SupabaseClient, channelId: string, productId: 
   if (propios) return datosPagoDeMetodos(propios);
   const { data: f } = await db.from("custom_fields").select("valor")
     .eq("channel_id", channelId).eq("key", "datos_pago").eq("modo", "fijo").maybeSingle();
-  return String((f as any)?.valor ?? "").trim();
+  return String((f as any)?.valor ?? "").trim() || await datosPagoDelValidador(db, channelId);
+}
+// Los datos de pago armados desde el Validador de comprobantes (ocr_config.metodos), con el mismo formato que genera el
+// panel. Respaldo para cuando el campo {{datos_pago}} no se sincronizó al guardar.
+async function datosPagoDelValidador(db: SupabaseClient, channelId: string): Promise<string> {
+  try {
+    const { data } = await db.from("channels").select("ocr_config").eq("id", channelId).maybeSingle();
+    const mets = (((data as any)?.ocr_config?.metodos ?? []) as any[]).filter((m) => m && String(m.numero ?? "").trim());
+    return mets.length ? datosPagoDeMetodos(mets) : "";
+  } catch (_) { return ""; }
 }
 
 function buildOcrSystem(ocr: any, montoEsperado?: number | null, moneda?: string | null, noJuzgarMonto?: boolean, tz?: string | null): string | null {
@@ -24882,7 +24891,9 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
     const ult = burbujas[burbujas.length - 1].split(/\n{2,}/);
     // Lo que le PIDE algo va después de la foto: una pregunta o un «ahora dime / pásame…» (sin «?», 4-dic). Si no se
     // encuentra, el primer párrafo va antes y el resto después.
-    let k = ult.findIndex((p) => /[?¿]|^\s*📍\s*\*|\b(ahora\s+)?(d[ií]me|p[aá]same|m[aá]ndame|env[ií]ame|necesito|cu[eé]ntame)\b/imu.test(p));
+    // (una lista de VARIAS sedes también va después; una sola línea «📍 *SEDE*» es la que nombra la foto y va antes)
+    let k = ult.findIndex((p) => /[?¿]|\b(ahora\s+)?(d[ií]me|p[aá]same|m[aá]ndame|env[ií]ame|necesito|cu[eé]ntame)\b/imu.test(p)
+      || (p.match(/^\s*📍\s*\*/gmu) ?? []).length >= 2);
     if (k <= 0 && ult.length >= 2) k = 1;
     if (k > 0) { cola = ult.slice(k).join("\n\n").trim(); burbujas = [...burbujas.slice(0, -1), ult.slice(0, k).join("\n\n").trim()]; }
   }
@@ -34677,6 +34688,9 @@ async function buildContext(db: SupabaseClient, run: Run) {
       const { data: fixed } = _pFixed ? await _pFixed : await db.from("custom_fields")
         .select("key, valor").eq("channel_id", run.channel_id).eq("modo", "fijo");
       for (const f of fixed ?? []) if ((f as any).valor != null) bf[(f as any).key] = (f as any).valor;
+      // 💳 Sin el campo {{datos_pago}} pero con los métodos del Validador cargados: se arma de ahí (4-dic, Soluciones: el
+      // campo nunca se sincronizó y cada venta a provincia pasaba a humano «sin datos de pago» con Yape/Plin/BCP cargados).
+      if (!String(bf.datos_pago ?? "").trim()) { const _dv = await datosPagoDelValidador(db, run.channel_id); if (_dv) bf.datos_pago = _dv; }
       (run as any)._botFields = bf;
     }
     // Mismo veto que los campos capturados: un campo FIJO «Teléfono» (el del negocio, para
