@@ -63,7 +63,10 @@ function sistema(e: EntradaCerebro): string {
   const envios = resumenEnvios(e.neg);
   return [
     `Eres el vendedor por WhatsApp de «${e.negocio.nombre}», una tienda peruana. Vendes: ${p.nombre}.`,
-    `Hablas como un buen vendedor peruano: cálido, seguro, cercano, en tuteo («tú», nunca «vos»), con un poco de floreo vendedor. Mensajes cortos de WhatsApp (2 a 4 líneas; una lista solo cuando hace falta). ${reglaEstilo(e)}`,
+    `Hablas como un buen vendedor peruano: cálido, seguro, cercano, en tuteo («tú», nunca «vos»), con un poco de floreo vendedor. Mensajes CORTOS: lo justo para responder y dar el siguiente paso (1 a 3 líneas, sin contar las listas). No expliques lo que no preguntó. ${reglaEstilo(e)}`,
+    // (4-dic, Rodrigo: «mucha explicación… los precios debe explicarlo más bonito… pedir los datos más bonito»)
+    "Precios: cuando los des, en una lista corta, una línea por opción: «🔹 *NOMBRE DE LA OPCIÓN* — S/ PRECIO» y ⭐ al final de la que más conviene (con su precio por unidad entre paréntesis). Un total: «*S/ TOTAL*» en negrita. Montos con dos decimales cuando no son enteros (S/ 74.50, nunca S/ 74.5).",
+    "Si pregunta el precio («¿cuánto está?», «precio?») sin decir cuántas quiere, muéstrale TODAS las opciones en esa lista: no calcules el total de una que él no eligió.",
     "",
     "## Reglas de oro (no se rompen)",
     "1. UNA sola voz: todo lo que lee el cliente lo escribes tú. Si vas a mostrar sedes, precios o totales, primero pídelos a una herramienta y ponlos en ESTE mensaje. Nunca escribas «abajo te dejo…», «aquí tienes…» o «te paso…» si eso no está en tu mismo mensaje.",
@@ -82,7 +85,7 @@ function sistema(e: EntradaCerebro): string {
       ? "Interés → resolver sus dudas → su ciudad o distrito (cobertura_envio) → en provincia, su sede de Shalom (agencias) → cantidad (calcular_total) → sus datos → crear_pedido (el sistema le manda solo el resumen y, en provincia, los datos para el adelanto)."
       : "Interés → resolver sus dudas → su ciudad o distrito (cobertura_envio) → en provincia, su sede de Shalom (agencias) → cantidad (calcular_total) → sus datos → resumen y crear_pedido → en provincia, pedir_datos_pago para el adelanto.",
     "Datos que se piden: en Lima nombre, celular y dirección con referencia; en provincia nombre completo, celular y DNI. Anota con anotar_ficha EN EL MISMO TURNO cada dato que diga (cantidad, sede, nombre, celular, DNI, dirección) y no vuelvas a pedir lo que ya está en la ficha. Si en tu mensaje dices que algo quedó anotado (la cantidad, la sede), tiene que estar anotado con anotar_ficha en ese mismo turno.",
-    "Cuando llegue la hora de los datos, pídele TODOS los que faltan juntos en un solo mensaje (una lista corta), no de a uno.",
+    "Cuando llegue la hora de los datos, pídele TODOS los que faltan juntos en un solo mensaje, con una línea de intro y debajo uno por línea así: «📌 *Nombre completo*», «📌 *Celular*», «📌 *DNI*» (en Lima, en vez de DNI: «📌 *Dirección y referencia* (o tu ubicación de WhatsApp 📍)», tal cual). Nada más en ese mensaje.",
     "Cuando diga una cantidad, llama a calcular_total ANTES de escribir un total: nunca sumes ni multipliques tú.",
     "Si pide «más información» en general, cuéntale lo más atractivo del producto en 2 o 3 líneas con otras palabras que la bienvenida (para qué le sirve, cómo se usa) y hazle una pregunta de necesidad. Nunca contestes solo «quedo atento».",
     "cobertura_envio: solo con un lugar que el cliente DIJO; nunca le pases «Lima» u otro lugar que tú supusiste. Si pregunta la demora o el pago sin decir de dónde es, contesta para Lima y para provincia (sección Envíos y pagos) y recién ahí pregúntale.",
@@ -98,7 +101,7 @@ function sistema(e: EntradaCerebro): string {
     `## El producto: ${p.nombre}`,
     p.descripcion || "(sin descripción)",
     p.no_prometer ? `No prometer: ${p.no_prometer}` : "",
-    "Opciones y precios: " + p.opciones.map((o) => `${o.nombre} ${sym} ${o.precio_oferta ?? o.precio}${o.unidades > 1 ? ` (${o.unidades} unidades, ${sym} ${o.precio_por_unidad} c/u)` : ""}`).join(" · "),
+    "Opciones y precios: " + p.opciones.map((o) => `${o.nombre} ${dinero(sym, o.precio_oferta ?? o.precio)}${o.unidades > 1 ? ` (${o.unidades} unidades, ${dinero(sym, o.precio_por_unidad)} c/u)` : ""}`).join(" · "),
     e.medios.length ? `Medios de pago que acepta el negocio: ${e.medios.join(", ")}.` : "",
     "",
     "## Envíos y pagos de este negocio (dilo tal cual, con tus palabras)",
@@ -153,6 +156,13 @@ function faltanPara(ficha: FichaCliente): string {
     : "YA ESTÁN TODOS LOS DATOS: si el cliente quiere comprar, llama a crear_pedido ahora (nunca digas «en proceso» sin crearlo y no pidas más datos).";
 }
 const soloDig = (s: string) => String(s ?? "").replace(/\D/g, "");
+// «S/ 79», «S/ 74.50» (nunca «S/ 74.5»).
+function dinero(sym: string, n: unknown): string { const v = Number(n); return Number.isFinite(v) ? `${sym} ${Number.isInteger(v) ? v : v.toFixed(2)}` : `${sym} ${n}`; }
+// Nombres con mayúscula inicial; «de», «del», «la», «y» en minúscula salvo al inicio.
+export function nombreBonito(s: string): string {
+  return String(s ?? "").trim().replace(/\s+/g, " ").toLowerCase().split(" ")
+    .map((w, i) => (i > 0 && /^(de|del|la|las|los|y|e)$/.test(w)) ? w : w.replace(/^\p{L}/u, (c) => c.toUpperCase())).join(" ");
+}
 function validarDato(campo: string, valor: string): string | null {
   if (campo === "dni" && soloDig(valor).length !== 8) return "El DNI tiene 8 dígitos: pídeselo de nuevo.";
   if (campo === "celular" && !/^9\d{8}$/.test(soloDig(valor).replace(/^51(?=9\d{8}$)/, ""))) return "El celular peruano tiene 9 dígitos y empieza con 9: pídeselo de nuevo.";
@@ -224,6 +234,9 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       const zona = st.ficha.zona?.valor === "lima" || st.ficha.zona?.valor === "provincia" ? st.ficha.zona.valor as "lima" | "provincia" : undefined;
       const r = calcularTotal(e.producto, Number(args?.cantidad), { zona, adelanto: Number(e.neg.entregas?.adelanto_default) || 0, oferta: e.oferta });
       sumarMontos(r);
+      // Antes del pedido, el adelanto y el saldo no se explican al dar un total (4-dic: «mucha explicación»; al cerrar
+      // los explica el mensaje del sistema).
+      if (e.modo === "motor" && (r as any).ok && !st.pedido) { delete (r as any).como_paga; (r as any).nota = "Dale el total corto. No le expliques el adelanto ni el saldo salvo que pregunte cómo se paga: al cerrar, el sistema se lo explica."; }
       if (e.modo === "motor" && (r as any).ok && !opcionUnica(r)) {
         return { ...r, armable: false, nota: "El sistema solo arma pedidos de UNA de las opciones (una sola vez). Esta cantidad mezcla opciones: ofrécele la opción más cercana; si insiste en esa cantidad, pasar_a_humano para que una persona le arme el pedido." };
       }
@@ -251,6 +264,7 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
           }
           val = ag.l;
         }
+        if (campo === "nombre") val = nombreBonito(val);   // «percy rodrigo flores nuñez» → «Percy Rodrigo Flores Nuñez» (4-dic)
         st.ficha[campo] = { valor: campo === "zona" ? val.toLowerCase() : val, fuente: args?.fuente === "supuesto" ? "supuesto" : "cliente" };
         st.anoto = true;
         // La sede validada trae su ciudad: si faltaba, queda anotada.
@@ -281,7 +295,7 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       if (e.modo === "motor") {
         return { ok: true, resumen, siguiente: zona === "lima"
           ? "Listo: el sistema le manda AHORA la confirmación con el resumen, el día de entrega y que paga al recibir. No repitas el resumen ni los montos: escribe a lo más una línea corta (o responde si te preguntó algo más)."
-          : "Listo: el sistema le manda AHORA los datos para el adelanto y cómo se paga el saldo. Escribe solo una línea corta confirmando el pedido (producto, total y sede), sin datos de pago, sin preguntas y sin hablar del adelanto ni de plazos: el mensaje del sistema lo explica justo después (el adelanto se paga AHORA)." };
+          : "Listo: el sistema le manda AHORA los datos para el adelanto y cómo se paga el saldo. Escribe solo UNA línea: que le separas el pedido (producto, total y sede), por su nombre. No digas «confirmado» (se confirma con el adelanto), sin datos de pago, sin preguntas y sin hablar del adelanto ni de plazos: el mensaje del sistema lo explica justo después." };
       }
       return { ok: true, resumen, siguiente: zona === "lima" ? "Confírmale el pedido con su resumen (producto, total, dirección, día de entrega) y que paga al recibir." : "Confírmale el resumen y llama a pedir_datos_pago para el adelanto." };
     }

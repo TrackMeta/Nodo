@@ -576,7 +576,7 @@ function renderMsg(m, enVivo){
   if(m.direction==="out" && m.content?.lista_sedes?.length){
     const bd=document.createElement("div"); bd.className="btns";
     const pre=m.content._lista_tipo==="distrito"?"op:":"sede:";
-    m.content.lista_sedes.forEach(n=>{ const chip=document.createElement("button"); chip.className="btnchip"; chip.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>'; chip.appendChild(document.createTextNode(n)); chip.onclick=()=>sendButton(pre+n,n); bd.appendChild(chip); });
+    m.content.lista_sedes.forEach(n=>{ const chip=document.createElement("button"); chip.className="btnchip"; chip.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>'; chip.appendChild(document.createTextNode(n)); chip.onclick=()=>{ /* un solo toque: el doble clic mandaba la sede dos veces y el bot contestaba dos (4-dic) */ if(bd.dataset.elegido) return; bd.dataset.elegido="1"; bd.querySelectorAll(".btnchip").forEach(b=>b.disabled=true); sendButton(pre+n,n); }; bd.appendChild(chip); });
     t.appendChild(bd);
   }
   if(m.direction==="out" && m.content?.buttons?.length){

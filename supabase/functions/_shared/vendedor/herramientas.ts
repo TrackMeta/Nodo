@@ -410,19 +410,42 @@ export function sedeDeLaLista(dicho: string, ciudad: string): Agencia | null {
   const sinRelleno = (s: string) => limpiaZona(s).replace(/\b(por definir|nuevo|nueva)\b/g, " ").replace(/\s+/g, " ").trim();
   const t = sinRelleno(dicho);
   if (t.length < 3 || !ciudad) return null;
-  let lista: Agencia[] = [];
-  try { lista = agenciasParaOfrecer(ciudad).filter(ofrecible); } catch { lista = []; }
-  if (lista.length > 60) { try { lista = agenciasDeCiudad(ciudad).filter(ofrecible); } catch { /* sigue */ } }
+  // La MISMA lista que se le muestra (4-dic: con la ciudad «Chucuito» buscaba en la provincia homónima y anotó
+  // DESAGUADERO cuando tocó ALTO PUNO, de Puno).
+  const lista = listaDeSedes(ciudad).ags;
   const una = (xs: Agencia[]) => (xs.length === 1 ? xs[0] : null);
   // 1) el nombre tal cual (sin «(POR DEFINIR)»)
   const porNombre = una(lista.filter((a) => sinRelleno(a.l) === t));
   if (porNombre) return porNombre;
   // 2) la dirección: la que dijo está dentro de la de la oficina (o al revés), con algo de largo para no calzar «av»
-  const porDir = t.length >= 8 ? una(lista.filter((a) => { const d = sinRelleno(String(a.dir ?? "")); return !!d && (d.includes(t) || (d.length >= 8 && t.includes(d))); })) : null;
+  const porDir = t.length >= 8 && /\d/.test(t) ? una(lista.filter((a) => { const d = sinRelleno(String(a.dir ?? "")); return !!d && (d.includes(t) || (d.length >= 8 && t.includes(d))); })) : null;
   if (porDir) return porDir;
   // 3) el nombre de la oficina dentro de lo que dijo: la de nombre más largo («huancavelica jr oropeza» gana a «huancavelica»)
   const dentro = lista.map((a) => ({ a, n: sinRelleno(a.l) })).filter((x) => x.n.length >= 4 && t.includes(x.n)).sort((x, y) => y.n.length - x.n.length);
   if (dentro.length && (dentro.length === 1 || dentro[0].n.length > dentro[1].n.length)) return dentro[0].a;
   // 4) lo que dijo dentro del nombre de UNA sola oficina («oropeza»)
   return una(lista.filter((a) => sinRelleno(a.l).includes(t)));
+}
+
+// Las sedes que le corresponden a lo que dijo, como se las muestra la herramienta agencias: las de su ciudad o, si el
+// nombre es un distrito sin oficina y lo que calza es OTRA cosa (provincia homónima, oficina de nombre parecido), las
+// de su provincia ordenadas por cercanía a su distrito.
+export function listaDeSedes(ciudad: string): { ags: Agencia[]; cercanas: boolean; prov?: string } {
+  const c = String(ciudad ?? "").trim();
+  if (!c) return { ags: [], cercanas: false };
+  let suyas: Agencia[] = [];
+  try { suyas = agenciasParaOfrecer(c).filter(ofrecible); } catch { suyas = []; }
+  if (suyas.length > 30) { try { const e = agenciasDeCiudad(c).filter(ofrecible); if (e.length) suyas = e; } catch { /* sigue */ } }
+  const tc = limpiaZona(c);
+  let provsD: { prov: string; dep: string }[] = [];
+  try { provsD = provinciasDeDistrito(c); } catch { provsD = []; }
+  const calzaDistrito = suyas.some((a) => limpiaZona(a.t) === tc);
+  const calzaSuProvincia = suyas.some((a) => provsD.some((p) => limpiaZona(p.prov) === limpiaZona(a.p)));
+  if (!suyas.length || (provsD.length && !calzaDistrito && !calzaSuProvincia)) {
+    let cerca: { prov: string; agencias: Agencia[] } | null = null;
+    try { cerca = agenciasCercanasAlDistrito(c); } catch { cerca = null; }
+    const ags = (cerca?.agencias ?? []).filter(ofrecible);
+    if (ags.length) return { ags, cercanas: true, prov: cerca?.prov };
+  }
+  return { ags: suyas, cercanas: false };
 }
