@@ -7,7 +7,7 @@
 import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { anotarUsoIA, imageBlock, runAI, transcribeAudio, type ContentBlock, type Provider } from "./ai.ts";
 import { responderVendedor } from "./vendedor/cerebro.ts";
-import { calcularTotal } from "./vendedor/herramientas.ts";
+import { calcularTotal, sedeDeLaLista } from "./vendedor/herramientas.ts";
 import { sendCapiEvent, maybePurchase, maybePurchaseUpsell } from "./capi.ts";
 import { sendTelegram, type TgButton } from "./telegram.ts";
 import { renderAviso, avisoActivo, avisoConFoto, textoDeAviso, escaparHtml, type AvisosConfig } from "./avisos.ts";
@@ -24751,7 +24751,14 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
   }
   const delTurno = filas.slice(ultOut + 1).filter((m) => m?.direction === "in").map((m) => limpiaCliente(textoDe(m))).filter(Boolean);
   const mensaje = String(ctx.last_input ?? "").trim() ? limpiaCliente(String(ctx.last_input)) || delTurno.join("\n") : delTurno.join("\n");
-  if (!mensaje) throw new Error("no hay mensaje del cliente que contestar");
+  // Solo escribió la palabra clave / la frase del anuncio: la bienvenida ya es la respuesta (regla de Rodrigo). Antes
+  // esto era un error y contestaba el motor viejo con un «¡Perfecto! Te aclaro cualquier duda…» de relleno (Probar 4-dic).
+  if (!mensaje) {
+    await logEvent(db, run.channel_id, run.contact_id, "nota", "🧠 Cerebro v3: solo la frase de entrada",
+      "La bienvenida ya la contestó: no se responde de nuevo.").catch(() => {});
+    run.current_node_id = (await nextNode(db, run.flow_id, node.id, "exito")) ?? (await nextNode(db, run.flow_id, node.id, "continuar"));
+    return;
+  }
 
   // ── La ficha del cliente, desde los campos de siempre ──
   const zonaCtx = String(ctx.zona_entrega ?? "").trim();
@@ -24811,7 +24818,8 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
   }
   if (cambio("sede")) {
     if (nuevo("sede")) {
-      const ag = agenciaExacta(nuevo("sede"), nuevo("ciudad") || String(ctx.ciudad ?? ""))
+      const ag = sedeDeLaLista(nuevo("sede"), nuevo("ciudad") || String(ctx.ciudad ?? ""))
+        ?? agenciaExacta(nuevo("sede"), nuevo("ciudad") || String(ctx.ciudad ?? ""))
         ?? agenciasParaOfrecer(nuevo("ciudad") || String(ctx.ciudad ?? "")).find((a) => limpiaZona(a.l) === limpiaZona(nuevo("sede"))) ?? null;
       if (ag) { await sellarSede(db, run, ctx, ag, "🏪 Sede elegida", `${ag.l} (${ag.t}) — la eligió el cliente (cerebro v3)`, { forzar: true }); cambios.push(`sede ${ag.l}`); }
       else {

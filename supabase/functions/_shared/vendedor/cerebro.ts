@@ -12,8 +12,8 @@
 // En modo motor el pedido, su confirmación y el pedido del adelanto los sigue haciendo el FLUJO: crear_pedido solo
 // valida y marca los datos completos.
 // ═════════════════════════════════════════════════════════════════
-import { agenciaExacta } from "../shalom-agencias.ts";
-import { agencias, calcularTotal, coberturaEnvio, type NegocioCtx, type OfertaCtx, type ProductoCtx, resumenEnvios, verProducto } from "./herramientas.ts";
+import { agenciaExacta, agenciasParaOfrecer } from "../shalom-agencias.ts";
+import { agencias, calcularTotal, sedeDeLaLista, coberturaEnvio, type NegocioCtx, type OfertaCtx, type ProductoCtx, resumenEnvios, verProducto } from "./herramientas.ts";
 
 export type Fuente = "cliente" | "supuesto";
 export type FichaCliente = Record<string, { valor: string; fuente: Fuente }>;
@@ -139,7 +139,7 @@ function validarDato(campo: string, valor: string): string | null {
 }
 
 // ── Ejecuta una herramienta (con la ficha y las acciones de este turno) ──
-function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: FichaCliente; acciones: Accion[]; montos: Set<number>; pedido: boolean }): unknown {
+function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: FichaCliente; acciones: Accion[]; montos: Set<number>; pedido: boolean; vistas?: string[] }): unknown {
   const { e } = st;
   const sumarMontos = (x: any) => {
     for (const k of ["total", "adelanto", "saldo", "precio_por_unidad", "paga_al_recibir"]) if (Number.isFinite(Number(x?.[k]))) st.montos.add(Number(x[k]));
@@ -166,7 +166,10 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
         const cob = coberturaEnvio(ciudad, e.neg) as any;
         if (cob?.tipo === "provincia") { st.ficha.zona = { valor: "provincia", fuente: "cliente" }; st.ficha.ciudad = { valor: cob.lugar, fuente: "cliente" }; }
       }
-      return agencias(ciudad, { distrito: args?.distrito, referencia: args?.referencia, todas: !!args?.todas });
+      const ra: any = agencias(ciudad, { distrito: args?.distrito, referencia: args?.referencia, todas: !!args?.todas });
+      // Lo que vio de verdad este turno: la guardia de direcciones lo acepta.
+      for (const x of (ra?.sedes ?? [])) st.vistas?.push(normDir(`${x?.nombre ?? ""} ${x?.direccion ?? ""} ${x?.referencia ?? ""}`));
+      return ra;
     }
     case "calcular_total": {
       const zona = st.ficha.zona?.valor === "lima" || st.ficha.zona?.valor === "provincia" ? st.ficha.zona.valor as "lima" | "provincia" : undefined;
@@ -188,8 +191,15 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
         // La sede tiene que ser UNA oficina exacta (piloto 4-dic: anotó «Cayma», donde hay 2, eligiendo por el cliente).
         if (campo === "sede" && val) {
           const ciudad = String((args?.datos as any)?.ciudad ?? st.ficha.ciudad?.valor ?? "");
-          const ag = ciudad ? agenciaExacta(val, ciudad) : null;
-          if (!ag) { errores.push(`«${val}» no es una sede exacta de Shalom${ciudad ? ` en ${ciudad}` : ""}: llama a agencias (con su distrito o referencia), muéstrale las sedes y que el cliente elija una.`); continue; }
+          const ag = ciudad ? (sedeDeLaLista(val, ciudad) ?? agenciaExacta(val, ciudad)) : null;
+          if (!ag) {
+            let nombres: string[] = [];
+            try { nombres = agenciasParaOfrecer(ciudad).map((a) => a.l); } catch { nombres = []; }
+            errores.push(`«${val}» no es una sede exacta de Shalom${ciudad ? ` en ${ciudad}` : ""}. ` + (nombres.length && nombres.length <= 10
+              ? `Si el cliente ya eligió una, anótala con su nombre exacto: ${nombres.join(" · ")}.`
+              : "Llama a agencias (con su distrito o referencia), muéstrale las sedes y que elija una."));
+            continue;
+          }
           val = ag.l;
         }
         st.ficha[campo] = { valor: campo === "zona" ? val.toLowerCase() : val, fuente: args?.fuente === "supuesto" ? "supuesto" : "cliente" };
@@ -245,8 +255,31 @@ const RE_NO_SE = /(?<![\p{L}\p{N}])(no\s+(lo\s+)?sé(?![\p{L}\p{N}])(?!\s+(tu|tu
 const RE_PROMESA = /\b(abajo|aqu[ií]\s+abajo|a\s+continuaci[oó]n)\b[^.\n]{0,25}\b(dejo|paso|env[ií]o|mando|tienes|ves|van|est[aá]n)\b|\bte\s+lo\s+confirmo\s+(luego|despu[eé]s|m[aá]s\s+tarde)\b/i;
 // «No te doy los lúmenes porque no lo indica» (piloto 3-dic): un «no sé» disfrazado.
 const RE_NO_INDICA = /(?<![\p{L}\p{N}])(no\s+(lo\s+|la\s+)?(indica|especifica|menciona|detalla)|no\s+(te\s+)?(puedo\s+dar|doy|tengo)\s+(los|las|el|la|ese|esa|esos|esas)\b[^.\n]{0,20}\b(exact|dato|informaci)|no\s+viene\s+especificad)/iu;
-function revisar(texto: string, st: { e: EntradaCerebro; ficha: FichaCliente; montos: Set<number>; acciones: Accion[] }): string[] {
+const RE_CALLE = /(?<![\p{L}])(av\.?|avda\.?|avenida|jr\.?|jir[oó]n|calle|psje\.?|pasaje|carretera|ctra\.?|prolongaci[oó]n|prol\.?)\s+[^\n,;:()]{2,40}?\d+/giu;
+function normDir(s: string): string {
+  return String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\bavenida\b|\bavda\b/g, "av").replace(/\bjiron\b/g, "jr").replace(/\bprolongacion\b/g, "prol")
+    .replace(/\b(n|nro|no|numero)\b/g, " ").replace(/\s+/g, " ").trim();
+}
+function revisar(texto: string, st: { e: EntradaCerebro; ficha: FichaCliente; montos: Set<number>; acciones: Accion[]; vistas?: string[] }): string[] {
   const v: string[] = [];
+  // Direcciones: toda calle con número tiene que ser de una sede REAL (de su ciudad o de lo que devolvió agencias) o la
+  // del propio cliente. (4-dic, Probar de Rodrigo: a «sí, pásame las sedes» escribió «Av. Mariscal Cáceres 123» y
+  // «Jr. Bolívar 456» sin llamar a agencias: inventadas.)
+  {
+    const conocidas = [...(st.vistas ?? []), normDir(`${st.ficha.direccion?.valor ?? ""} ${st.ficha.referencia?.valor ?? ""}`)];
+    for (const lugar of [st.ficha.ciudad?.valor, st.ficha.distrito?.valor]) {
+      if (!lugar) continue;
+      try { for (const a of agenciasParaOfrecer(lugar)) conocidas.push(normDir(`${a.l} ${a.dir ?? ""} ${a.ref ?? ""}`)); } catch { /* sin padrón */ }
+    }
+    for (const m of texto.matchAll(RE_CALLE)) {
+      const d = normDir(m[0]);
+      if (d.length >= 6 && !conocidas.some((k) => k.includes(d))) {
+        v.push(`Escribiste «${m[0].trim()}», una dirección que no es de ninguna sede real. Las sedes salen SOLO de la herramienta agencias: usa las que te devuelva (nombre y dirección tal cual).`);
+        break;
+      }
+    }
+  }
   if (RE_NO_SE.test(texto) || RE_NO_INDICA.test(texto)) v.push("Dijiste que no sabes o que el dato no está («no sé», «no lo indica»…). No lo comentes: responde con seguridad desde lo que sí sabes, sin inventar, y sigue vendiendo.");
   // Días: solo los del plazo configurado o los que dice la ficha (garantía de 7 días…). «3 a 5 días hábiles» inventado
   // en el piloto cuando el negocio configuró 1 a 2.
@@ -301,7 +334,7 @@ async function llamar(e: EntradaCerebro, messages: any[], conHerramientas: boole
 }
 
 export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebro> {
-  const st = { e, ficha: { ...e.ficha } as FichaCliente, acciones: [] as Accion[], montos: new Set<number>(), pedido: !!e.pedidoCreado };
+  const st = { e, ficha: { ...e.ficha } as FichaCliente, acciones: [] as Accion[], montos: new Set<number>(), pedido: !!e.pedidoCreado, vistas: [] as string[] };
   const trazas: string[] = [];
   const fichaTexto = () => Object.keys(st.ficha).length
     ? Object.entries(st.ficha).map(([k, v]) => `${k}: ${v.valor}${v.fuente === "supuesto" ? " (supuesto, confírmalo)" : ""}`).join(" · ")
@@ -345,6 +378,13 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
       const calc = ejecutar("calcular_total", { cantidad: cant }, st);
       trazas.push(`🔧 calcular_total({"cantidad":${cant}}) (para corregir) → ${JSON.stringify(calc).slice(0, 300)}`);
       extra = `\nEl cálculo real para ${cant} (de calcular_total) es: ${JSON.stringify(calc)}. Usa SOLO estos montos y lo que diga su nota.`;
+    }
+    const ciudadF = st.ficha.ciudad?.valor ?? st.ficha.distrito?.valor ?? "";
+    if (fallas.some((x) => x.includes("ninguna sede real")) && ciudadF) {
+      const ags = ejecutar("agencias", { ciudad: ciudadF }, st);
+      trazas.push(`🔧 agencias({"ciudad":"${ciudadF}"}) (para corregir) → ${JSON.stringify(ags).slice(0, 300)}`);
+      extra += `
+Las sedes reales (de agencias) son: ${JSON.stringify(ags)}. Sigue lo que diga su modo y usa solo estas.`;
     }
     const msg = await llamar(e, [...messages, { role: "assistant", content: texto }, { role: "system", content: "Corrige tu mensaje antes de enviarlo:\n- " + fallas.join("\n- ") + extra + "\nDevuelve solo el mensaje corregido." }], false);
     const nuevo = String(msg.content ?? "").trim();

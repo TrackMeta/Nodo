@@ -319,3 +319,30 @@ export function calcularTotal(
     ...(opts.zona === "lima" ? { paga_al_recibir: total } : {}),
   };
 }
+
+// ═════════════════════════════════════════════════════════════════
+// 5) LA SEDE QUE ELIGIÓ — de la MISMA lista que se le muestra (agenciasParaOfrecer de su ciudad), por nombre o dirección.
+//    (4-dic, Probar de Rodrigo: «HUANCAVELICA JR. OROPEZA (POR DEFINIR)» — la IA escribía el nombre sin el paréntesis
+//    y `agenciaExacta` veía «Huancavelica» en las dos oficinas → «hay 2 que calzan»; por la dirección, «no está en la
+//    lista». Eligió la 2 seis veces y nunca se le anotó.) Devuelve null si no hay UNA sola que calce.
+// ═════════════════════════════════════════════════════════════════
+export function sedeDeLaLista(dicho: string, ciudad: string): Agencia | null {
+  const sinRelleno = (s: string) => limpiaZona(s).replace(/\b(por definir|nuevo|nueva)\b/g, " ").replace(/\s+/g, " ").trim();
+  const t = sinRelleno(dicho);
+  if (t.length < 3 || !ciudad) return null;
+  let lista: Agencia[] = [];
+  try { lista = agenciasParaOfrecer(ciudad).filter(ofrecible); } catch { lista = []; }
+  if (lista.length > 60) { try { lista = agenciasDeCiudad(ciudad).filter(ofrecible); } catch { /* sigue */ } }
+  const una = (xs: Agencia[]) => (xs.length === 1 ? xs[0] : null);
+  // 1) el nombre tal cual (sin «(POR DEFINIR)»)
+  const porNombre = una(lista.filter((a) => sinRelleno(a.l) === t));
+  if (porNombre) return porNombre;
+  // 2) la dirección: la que dijo está dentro de la de la oficina (o al revés), con algo de largo para no calzar «av»
+  const porDir = t.length >= 8 ? una(lista.filter((a) => { const d = sinRelleno(String(a.dir ?? "")); return !!d && (d.includes(t) || (d.length >= 8 && t.includes(d))); })) : null;
+  if (porDir) return porDir;
+  // 3) el nombre de la oficina dentro de lo que dijo: la de nombre más largo («huancavelica jr oropeza» gana a «huancavelica»)
+  const dentro = lista.map((a) => ({ a, n: sinRelleno(a.l) })).filter((x) => x.n.length >= 4 && t.includes(x.n)).sort((x, y) => y.n.length - x.n.length);
+  if (dentro.length && (dentro.length === 1 || dentro[0].n.length > dentro[1].n.length)) return dentro[0].a;
+  // 4) lo que dijo dentro del nombre de UNA sola oficina («oropeza»)
+  return una(lista.filter((a) => sinRelleno(a.l).includes(t)));
+}
