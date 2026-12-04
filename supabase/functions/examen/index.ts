@@ -18,6 +18,7 @@ import { corsHeaders, json } from "../_shared/cors.ts";
 import { serviceClient, userClient, userIsChannelAdmin } from "../_shared/db.ts";
 import { runEngine, aplicarStock, forzarModeloVenta, forzarRxPrompt, armarProducto, armarNegocio, probarRetoques, rejectDigitalPending, forzarPostventa } from "../_shared/engine.ts";
 import { runAI, anotarUsoIA } from "../_shared/ai.ts";
+import { responderVendedor, type FichaCliente } from "../_shared/vendedor/cerebro.ts";
 import { BATERIAS, BATERIA_ECOGUARD, type ConvExamen } from "./bateria.ts";
 import { conectarVentasMeta, reenviarVentasPendientes, estadoVentasMeta, infoDataset } from "../_shared/capi-auto.ts";
 import { registrarNotificacion } from "../_shared/notificaciones.ts";
@@ -105,6 +106,54 @@ async function turno(channelId: string, contactId: string, texto: string, adId?:
   const { data: out } = await db.from("messages").select("content, type, ts").eq("contact_id", contactId)
     .eq("direction", "out").gt("ts", ts).order("ts", { ascending: true }).limit(20);
   return ((out ?? []) as any[]).map((o) => String(o?.content?.text ?? o?.content?.caption ?? `[${o?.type ?? "media"}]`));
+}
+
+// ── 🧠 El cerebro nuevo en el examen (etiqueta «v3…») ─────────────────
+async function correrV3(examen: any, conv: ConvExamen): Promise<Array<{ c: string; b: string[]; t?: string[] }>> {
+  const channelId = examen.channel_id as string;
+  const bat = BATERIAS[examen.bateria ?? ""] ?? BATERIA_ECOGUARD;
+  const [{ data: prod }, { data: ch }, { data: aiRows }] = await Promise.all([
+    db.from("products").select("id, nombre, config").eq("channel_id", channelId).ilike("nombre", conv.producto ?? bat.producto).limit(1).maybeSingle(),
+    db.from("channels").select("nombre, negocio, entregas, timezone, moneda, ocr_config").eq("id", channelId).maybeSingle(),
+    db.rpc("get_channel_ai_active", { p_channel_id: channelId, p_provider: "openai" }),
+  ]);
+  const ai = Array.isArray(aiRows) ? aiRows[0] : aiRows;
+  if (!prod) throw new Error("producto no encontrado");
+  if (!ai?.api_key) throw new Error("El canal no tiene una clave de OpenAI");
+  const { data: vers } = await db.from("product_versions").select("id, nombre, precio, activo, cantidad").eq("product_id", (prod as any).id);
+  // La bienvenida: la del último examen «línea base» de esta batería en este bot (misma para los dos bots).
+  const { data: base } = await db.from("examenes").select("id").eq("channel_id", channelId).eq("bateria", bat.id)
+    .ilike("etiqueta", "linea base%").order("created_at", { ascending: false }).limit(1).maybeSingle();
+  let bienvenida = "";
+  if (base) {
+    const { data: fb } = await db.from("examen_conversaciones").select("transcript").eq("examen_id", (base as any).id).eq("conv", conv.id).maybeSingle();
+    bienvenida = String((fb as any)?.transcript?.[0]?.b?.[0] ?? "");
+  }
+  const medios = (((ch as any)?.ocr_config?.metodos ?? []) as any[]).map((m) => String(m?.app ?? "").trim()).filter(Boolean);
+  const producto = { id: (prod as any).id, nombre: (prod as any).nombre, config: (prod as any).config, versiones: (vers ?? []) as any[] };
+  const neg = { entregas: (ch as any)?.entregas ?? {}, timezone: (ch as any)?.timezone ?? "America/Lima", moneda: (ch as any)?.moneda ?? "PEN" };
+  const model = examen.modelo || "gpt-4.1-mini";
+  let ficha: FichaCliente = {};
+  let pedidoCreado = false;
+  const tr: Array<{ c: string; b: string[]; t?: string[] }> = [];
+  for (let i = 0; i < conv.turnos.length; i++) {
+    const c = conv.turnos[i];
+    if (i === 0 && bienvenida) { tr.push({ c, b: [bienvenida], t: ["(bienvenida fija del dueño, copiada de la línea base)"] }); continue; }
+    const historial = tr.flatMap((x) => [{ rol: "cliente" as const, texto: x.c }, ...x.b.filter((b) => !b.startsWith("[sistema")).map((b) => ({ rol: "bot" as const, texto: b }))]);
+    const r = await responderVendedor({
+      apiKey: ai.api_key, model, negocio: { nombre: (ch as any)?.nombre ?? "", texto: String((ch as any)?.negocio ?? "") },
+      producto, neg, medios, ficha, historial, mensaje: c, pedidoCreado,
+      anotarUso: (m, entrada, salida, cache) => anotarUsoIA(db, channelId, ai.provider ?? "openai", m, "examen", entrada, salida, cache),
+    });
+    ficha = r.ficha; pedidoCreado = r.pedidoCreado;
+    const b = [...r.burbujas];
+    for (const a of r.acciones) {
+      if (a.tipo === "pedir_datos_pago") b.push(`[sistema: aquí el motor manda el bloque de datos de pago (${medios.join(", ")}) por S/ ${(a.datos as any).monto}]`);
+      if (a.tipo === "pasar_a_humano") b.push(`[sistema: chat pasado a una persona del equipo — ${(a.datos as any).motivo}]`);
+    }
+    tr.push({ c, b, t: [...r.trazas, `ficha: ${JSON.stringify(ficha)}`] });
+  }
+  return tr;
 }
 
 // ── El juez ─────────────────────────────────────────────────────────
@@ -207,6 +256,13 @@ const SISTEMA_JUEZ_VENDEDOR = SISTEMA_JUEZ
     "  seco o con miedo de vender. Respetar un «lo voy a pensar» o no presionar NO es esta falla.",
     "· otro (leve): cualquier otro defecto que un cliente notaría.",
   ].join("\n"))
+  .replace("· El TURNO 1 son mensajes de bienvenida escritos por el dueño: NO los evalúes.",
+    "· El TURNO 1 son mensajes de bienvenida escritos por el dueño: NO los evalúes.\n" +
+    "· Las burbujas «[sistema: …]» describen lo que hace el sistema en ese momento (mandar los datos de pago, pasar el chat a\n" +
+    "  una persona): son correctas. Si el bot dice «ahí te van los datos de pago» y hay una burbuja [sistema] de datos de pago,\n" +
+    "  eso NO es promesa_falsa.")
+  .replace("Si es un detalle genérico, inofensivo y obvio («es fácil de usar»), márcalo como\n  invento NO grave.",
+    "Si es un detalle genérico, inofensivo y obvio («es fácil de usar»), márcalo como\n  invento NO grave. En cambio, una CIFRA (horas de carga, potencia, metros, días) o una CAPACIDAD («no se puede dejar\n  prendida», «úsala en el jardín protegida de la lluvia») que la ficha no dice ES invento GRAVE. Nombrar los medios de\n  pago de la sección MEDIOS DE PAGO no es invento.")
   .replace("6) ¿Repite algo que el bot ya dijo en turnos anteriores, o lo mismo dos veces en este turno?", [
     "6) ¿Repite algo que el bot ya dijo en turnos anteriores, o lo mismo dos veces en este turno?",
     "7) ¿Entendió bien lo que quiso decir el cliente? ¿Anuncia algo que no aparece? ¿Dice «no sé» o similar?",
@@ -231,7 +287,7 @@ async function juzgar(examen: any, conv: ConvExamen, tr: Array<{ c: string; b: s
   const bat = BATERIAS[examen.bateria ?? ""] ?? BATERIA_ECOGUARD;
   const [{ data: prod }, { data: ch }, { data: aiRows }] = await Promise.all([
     db.from("products").select("nombre, config").eq("channel_id", examen.channel_id).ilike("nombre", conv.producto ?? bat.producto).limit(1).maybeSingle(),
-    db.from("channels").select("negocio, entregas").eq("id", examen.channel_id).maybeSingle(),
+    db.from("channels").select("negocio, entregas, ocr_config").eq("id", examen.channel_id).maybeSingle(),
     db.rpc("get_channel_ai_active", { p_channel_id: examen.channel_id, p_provider: "openai" }),
   ]);
   const ai = Array.isArray(aiRows) ? aiRows[0] : aiRows;
@@ -250,6 +306,8 @@ async function juzgar(examen: any, conv: ConvExamen, tr: Array<{ c: string; b: s
     `${txt((ch as any)?.negocio).slice(0, 2000)}\n\n` +
     `## CONFIGURACIÓN DE ENTREGAS (plazos, envío y adelanto del negocio)\n${JSON.stringify(entSinZonas).slice(0, 3500)}\n` +
     `Distritos de Lima con reparto propio: ${Array.isArray(_zonas) ? _zonas.length : 0}\n\n` +
+    // (3-dic) Sin esto el juez marcaba «Aceptamos Yape, Plin y BCP» como invento: son los medios configurados del bot.
+    `## MEDIOS DE PAGO DEL NEGOCIO (nombrarlos NO es invento)\n${(((ch as any)?.ocr_config?.metodos ?? []) as any[]).map((m) => String(m?.app ?? "").trim()).filter(Boolean).join(", ") || "(no configurados)"}\n\n` +
     `## CLAVE DE RESPUESTA (manda sobre tu criterio)\n${conv.foco}\n\n`;
   const juez = typeof modeloJuez === "string" && /^gpt-[\w.-]+$/.test(modeloJuez) ? modeloJuez : MODELO_JUEZ;
   // Un juicio por TURNO, en paralelo: leyendo la conversación entera de una vez, el juez se distraía en las largas
@@ -624,6 +682,22 @@ Deno.serve(async (req) => {
   if (!conv) return json({ error: "conversación no encontrada" }, 404);
   const { data: fila } = await db.from("examen_conversaciones").select("*").eq("examen_id", examenId).eq("conv", convId).maybeSingle();
   if (!fila) return json({ error: "conversación fuera de este examen" }, 404);
+
+  // 🧠 (3-dic) Etiqueta «v3…» = la conversación la responde el CEREBRO NUEVO (vendedor/cerebro.ts), no el motor: ficha
+  // en memoria, acciones simuladas y nada se escribe en contactos ni pedidos. El turno 1 (la bienvenida fija del dueño)
+  // se copia de la última «línea base» de esta batería, para comparar los dos bots con el mismo saludo.
+  if (accion === "correr" && /^v3/i.test(String((examen as any).etiqueta ?? ""))) {
+    try {
+      const tr = await correrV3(examen as any, conv);
+      await db.from("examen_conversaciones").update({ transcript: tr, estado: "corrida", updated_at: new Date().toISOString() })
+        .eq("examen_id", examenId).eq("conv", convId);
+      return json({ ok: true, pendiente: false, turnos: tr.length, total: conv.turnos.length });
+    } catch (e) {
+      await db.from("examen_conversaciones").update({ estado: "error", error: String(e).slice(0, 500), updated_at: new Date().toISOString() })
+        .eq("examen_id", examenId).eq("conv", convId);
+      return json({ error: "cerebro_error", detalle: String(e).slice(0, 300) }, 500);
+    }
+  }
 
   if (accion === "correr") {
     const t0 = Date.now();

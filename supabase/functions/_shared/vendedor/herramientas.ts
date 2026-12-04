@@ -12,7 +12,7 @@
 // existen en el motor, en la etapa 3.
 // ═════════════════════════════════════════════════════════════════
 import {
-  type Agencia, agenciasCercanasAlDistrito, agenciasDeDistritoEn, agenciaPorReferencia,
+  type Agencia, agenciasCercanasAlDistrito, agenciasDeCiudad, agenciasDeDistritoEn, agenciaPorReferencia,
   agenciasParaOfrecer, kmEntre, porCercania,
 } from "../shalom-agencias.ts";
 import { provinciasDeDistrito } from "../distritos-peru.ts";
@@ -103,6 +103,23 @@ function entregaProvincia(neg: NegocioCtx, ciudad: string): EntregaProvincia {
   };
 }
 
+// Lo general de los envíos (sin saber todavía de dónde es), para las instrucciones de la IA: así contesta «¿cuánto
+// demora?» o «¿cómo se paga?» para Lima y para provincia sin suponer la zona ni inventar plazos.
+export function resumenEnvios(neg: NegocioCtx): { lima: string; provincia: string; no_llega_a: string[]; dias_permitidos: number[] } {
+  const e = neg.entregas ?? {};
+  const l = entregaLima(neg);
+  const d = e.provincia_demora;
+  const prov = entregaProvincia(neg, "");
+  const noLlega = (Array.isArray(e.zonas) ? e.zonas : []).filter((z: any) => z?.cubro === false).map((z: any) => String(z.nombre));
+  return {
+    lima: `Lima y Callao: se lo llevamos a su casa y paga al recibir${l.dia ? `; si pide hoy, llega ${l.dia}` : ""}${l.horario ? ` (de ${l.horario})` : ""}${l.envio_gratis ? "; el envío es gratis" : ""}.`,
+    provincia: `Provincia: por agencia Shalom${prov.envio_gratis ? ", envío gratis" : ""}; adelanto de S/ ${prov.adelanto} y ${prov.saldo}; ${prov.recojo}.` +
+      (d?.min ? ` Demora: ${d.max && d.max > d.min ? `${d.min} a ${d.max}` : d.min} días hasta que está en la agencia.` : " El plazo a provincia no está configurado: no des un número de días."),
+    no_llega_a: noLlega,
+    dias_permitidos: [d?.min, d?.max].filter((n: any) => Number(n) > 0).map(Number),
+  };
+}
+
 export function coberturaEnvio(lugar: string, neg: NegocioCtx): Cobertura {
   const dicho = String(lugar ?? "").trim();
   const t = limpiaZona(dicho);
@@ -181,6 +198,12 @@ export function agencias(ciudad: string, opts: { referencia?: string; distrito?:
   // no las 7 del distrito Trujillo; «Cusco» 12, no 2. Es lo que el cliente entiende por su ciudad.
   let suyas: Agencia[] = [];
   try { suyas = agenciasParaOfrecer(c).filter(ofrecible); } catch { suyas = []; }
+  // En Lima la «ciudad» son 175 sedes: si nombró su distrito («San Juan de Lurigancho»), las de ESE distrito (15).
+  if (suyas.length > 30) {
+    let estricto: Agencia[] = [];
+    try { estricto = agenciasDeCiudad(c).filter(ofrecible); } catch { estricto = []; }
+    if (estricto.length) suyas = estricto;
+  }
   const total = suyas.length;
   const distritosDe = (ags: Agencia[]) => {
     const m = new Map<string, number>();
@@ -288,7 +311,11 @@ export function calcularTotal(
     ok: true as const, cantidad: n,
     combinacion: ops.map((o, i) => ({ opcion_id: o.id, opcion: o.nombre, veces: m.uso[i], precio: o.precio })).filter((x) => x.veces > 0),
     total, precio_por_unidad: Math.round((total / n) * 100) / 100,
-    ...(opts.zona === "provincia" ? { adelanto, saldo: Math.round((total - adelanto) * 100) / 100 } : {}),
+    ...(opts.zona === "provincia" ? {
+      adelanto, saldo: Math.round((total - adelanto) * 100) / 100,
+      // Explícito: con solo el número, la IA rellenaba «el resto lo pagas al retirar en la agencia» (piloto 3-dic).
+      como_paga: `ahora un adelanto de S/ ${adelanto}; el saldo de S/ ${Math.round((total - adelanto) * 100) / 100} lo paga por el chat cuando el pedido ya llegó a la agencia, y recién ahí recibe la clave; en la agencia NO paga nada`,
+    } : {}),
     ...(opts.zona === "lima" ? { paga_al_recibir: total } : {}),
   };
 }
