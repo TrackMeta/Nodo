@@ -13,7 +13,7 @@
 // ═════════════════════════════════════════════════════════════════
 import {
   type Agencia, agenciasCercanasAlDistrito, agenciasDeCiudad, agenciasDeDistritoEn, agenciaPorReferencia,
-  agenciasParaOfrecer, kmEntre, nombreDeVariasProvincias, porCercania,
+  agenciasParaOfrecer, esSoloDepartamento, kmEntre, nombreDeVariasProvincias, porCercania, provinciasDeDepartamento,
 } from "../shalom-agencias.ts";
 import { provinciasDeDistrito } from "../distritos-peru.ts";
 import { puntoDeDistrito } from "../distritos-geo.ts";
@@ -159,6 +159,24 @@ export function coberturaEnvio(lugar: string, neg: NegocioCtx): Cobertura {
     return { tipo: "lima_sin_distrito", dicho, entrega: entregaLima(neg), nota: "Es Lima: se le lleva a su casa. Falta su distrito para confirmar el día." };
   }
   const zonas = (Array.isArray(neg.entregas?.zonas) ? neg.entregas.zonas : []) as Zona[];
+  // 🗺️ Nombró la REGIÓN, no su ciudad («soy de Ucayali»): que elija entre las ciudades con agencia. (4-dic, Probar de
+  // Rodrigo: el bot supuso Pucallpa y le mostró solo los distritos de Pucallpa.)
+  const deRegion = (() => { try { return esSoloDepartamento(dicho) ? provinciasDeDepartamento(dicho) : []; } catch { return []; } })();
+  if (deRegion.length > 1) {
+    const ciudadDe = (prov: string, entera = false) => {
+      let ags: Agencia[] = [];
+      try { ags = agenciasParaOfrecer(prov).filter((a) => limpiaZona(a.p) === limpiaZona(prov)); } catch { ags = []; }
+      const ts = ags.map((a) => limpiaZona(a.t));
+      const primera = ts.length ? ts[0].split(" ")[0] : "";
+      if (!entera && primera.length >= 4 && ts.every((x) => x.split(" ")[0] === primera)) return primera;   // «pucallpa callería / manantay» → Pucallpa
+      const cuenta = new Map<string, number>(); for (const x of ts) cuenta.set(x, (cuenta.get(x) ?? 0) + 1);
+      return [...cuenta.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? limpiaZona(prov);
+    };
+    const cortos = deRegion.map((p) => ciudadDe(p));
+    const opciones = deRegion.slice(0, 8).map((p, i) => { const c = enTitulo(cortos.filter((x) => x === cortos[i]).length > 1 ? ciudadDe(p, true) : cortos[i]); return { lugar: limpiaZona(c) === limpiaZona(p) ? c : `${c} (provincia ${enTitulo(p)})`, como_llega: "por agencia Shalom", usar: c }; });
+    return { tipo: "ambiguo", dicho, opciones, nota: `«${enTitulo(dicho)}» es la región. Pregúntale en una línea en qué ciudad está, nombrando estas (son las que tienen agencia). Cuando conteste, llama a cobertura_envio con su «usar».` };
+  }
+  if (deRegion.length === 1) return coberturaEnvio(deRegion[0], neg);
   // Barrio de Lima/Callao («Chucuito», «Huaycán»…) y, si el nombre también es un lugar de provincia, que elija.
   const barrio = BARRIOS_LIMA[t];
   const choque = choqueDistritoProvincia(dicho);
@@ -251,6 +269,11 @@ export interface ResultadoAgencias {
 
 export function agencias(ciudad: string, opts: { referencia?: string; distrito?: string; todas?: boolean } = {}): ResultadoAgencias {
   const c = String(ciudad ?? "").trim();
+  // Una REGIÓN no es su ciudad: mezclaba las sedes de Pucallpa con las de Aguaytía (3 h de distancia) — 4-dic.
+  if (esRegion(c)) {
+    const cob: any = coberturaEnvio(c, { entregas: {} });
+    return { modo: "preguntar_zona", ciudad: c, total_en_su_ciudad: 0, sedes: [], nota: `«${c}» es la región, no su ciudad. Pregúntale en qué ciudad está: ${(cob?.opciones ?? []).map((o: any) => o.usar).join(", ")}.` } as any;
+  }
   // Las de TODA su ciudad (el distrito primero y el resto de la provincia por cercanía): «Trujillo» son 18 sedes,
   // no las 7 del distrito Trujillo; «Cusco» 12, no 2. Es lo que el cliente entiende por su ciudad.
   let suyas: Agencia[] = [];
@@ -461,4 +484,9 @@ export function listaDeSedes(ciudad: string): { ags: Agencia[]; cercanas: boolea
     if (ags.length) return { ags, cercanas: true, prov: cerca?.prov };
   }
   return { ags: suyas, cercanas: false };
+}
+
+// ¿Es el nombre de una REGIÓN con agencias en más de una provincia («Ucayali», «Loreto», «Junín»)?
+export function esRegion(nombre: string): boolean {
+  try { return esSoloDepartamento(nombre) && provinciasDeDepartamento(nombre).length > 1; } catch { return false; }
 }

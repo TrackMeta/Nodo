@@ -13,7 +13,7 @@
 // valida y marca los datos completos.
 // ═════════════════════════════════════════════════════════════════
 import { agenciaExacta, agenciasParaOfrecer } from "../shalom-agencias.ts";
-import { agencias, calcularTotal, listaDeSedes, sedeDeLaLista, coberturaEnvio, type NegocioCtx, type OfertaCtx, type ProductoCtx, resumenEnvios, verProducto } from "./herramientas.ts";
+import { agencias, calcularTotal, esRegion, listaDeSedes, sedeDeLaLista, coberturaEnvio, type NegocioCtx, type OfertaCtx, type ProductoCtx, resumenEnvios, verProducto } from "./herramientas.ts";
 
 export type Fuente = "cliente" | "supuesto";
 export type FichaCliente = Record<string, { valor: string; fuente: Fuente }>;
@@ -156,6 +156,7 @@ function faltanPara(ficha: FichaCliente): string {
     ? `para el pedido falta: ${faltan.join(", ")} (no pidas nada más${zona === "provincia" ? "; en provincia no se pide dirección" : ""})`
     : "YA ESTÁN TODOS LOS DATOS: si el cliente quiere comprar, llama a crear_pedido ahora (nunca digas «en proceso» sin crearlo y no pidas más datos).";
 }
+const limpiaZonaTxt = (s: string) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 const soloDig = (s: string) => String(s ?? "").replace(/\D/g, "");
 // «S/ 79», «S/ 74.50» (nunca «S/ 74.5»).
 function dinero(sym: string, n: unknown): string { const v = Number(n); return Number.isFinite(v) ? `${sym} ${Number.isInteger(v) ? v : v.toFixed(2)}` : `${sym} ${n}`; }
@@ -186,6 +187,9 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       // La zona queda anotada sola cuando la herramienta la confirma (piloto 3-dic: la IA no la anotó y al final le
       // preguntó «¿Lima o provincia?» a quien ya había dicho Arequipa).
       const anota = (k: string, v: string) => { if (v) st.ficha[k] = { valor: v, fuente: "cliente" }; };
+      // Corto: al confirmar provincia, solo «te llega por Shalom, envío gratis» y la sede (4-dic, Rodrigo: «esto me parece
+      // muy largo» — explicaba envío, plazo, adelanto y saldo antes de la lista). El adelanto lo explica el cierre.
+      if (e.modo === "motor" && !st.pedido && r?.tipo === "provincia") r.nota = "Dile solo que le llega por agencia Shalom" + (e.neg.entregas?.envio_gratis !== false ? " con envío gratis" : "") + " y sigue con su sede. No expliques el adelanto, el saldo ni el plazo salvo que te lo pregunte: al cerrar, el sistema lo explica.";
       if (r?.tipo === "lima") { anota("zona", "lima"); anota("distrito", r.distrito); delete st.ficha.ciudad; delete st.ficha.sede; }
       else if (r?.tipo === "lima_sin_distrito") anota("zona", "lima");
       else if (r?.tipo === "provincia") { anota("zona", "provincia"); anota("ciudad", r.lugar); delete st.ficha.distrito; delete st.ficha.direccion; }
@@ -196,8 +200,14 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
         const ra: any = ejecutar("agencias", { ciudad: r.lugar }, st);
         if (st.ficha.sede && ra?.sedes?.[0]) {
           r.sede_unica = ra.sedes[0];
-          r.nota = "Tiene UNA sola sede de Shalom y ya quedó anotada: díselo directo en este mensaje con su dirección (no le preguntes si la quiere ver).";
+          r.nota = "Tiene UNA sola sede de Shalom y ya quedó anotada: díselo directo en este mensaje con su dirección (no le preguntes si la quiere ver). Corto: que le llega por Shalom" + (e.neg.entregas?.envio_gratis !== false ? " con envío gratis" : "") + " y la sede; no expliques el adelanto, el saldo ni el plazo salvo que lo pregunte.";
         }
+      } else if (r?.tipo === "provincia" && !st.ficha.sede && !st.pedido) {
+        // …y con varias, las sedes vienen ya en la respuesta para mostrarlas en ESTE mensaje (4-dic: preguntaba «¿quieres
+        // que te diga las sedes?» en vez de mostrarlas). Una vuelta menos, además.
+        const ra: any = ejecutar("agencias", { ciudad: r.lugar }, st);
+        r.sedes_para_mostrar = ra;
+        if (e.modo === "motor") r.nota = "Dile solo que le llega por agencia Shalom" + (e.neg.entregas?.envio_gratis !== false ? " con envío gratis" : "") + " y, en ESTE mismo mensaje, sigue lo de sedes_para_mostrar (muéstralas o pregúntale el distrito, según su nota). No preguntes si las quiere ver. No expliques el adelanto, el saldo ni el plazo salvo que te lo pregunte.";
       }
       return r;
     }
@@ -239,13 +249,24 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       sumarMontos(r);
       // Antes del pedido, el adelanto y el saldo no se explican al dar un total (4-dic: «mucha explicación»; al cerrar
       // los explica el mensaje del sistema).
-      if (e.modo === "motor" && (r as any).ok && !st.pedido) { delete (r as any).como_paga; (r as any).nota = "Dale el total corto. No le expliques el adelanto ni el saldo salvo que pregunte cómo se paga: al cerrar, el sistema se lo explica."; }
+      if (e.modo === "motor" && (r as any).ok && !st.pedido) { delete (r as any).como_paga; (r as any).nota = "Dale solo el total de lo que eligió, en una línea (sin repetir la lista de precios). No le expliques el adelanto ni el saldo salvo que pregunte cómo se paga: al cerrar, el sistema se lo explica."; }
       // (4-dic) Las cantidades que mezclan opciones («3» = Pack x2 + 1) ya se registran: el motor arma el principal + extras.
       return r;
     }
     case "anotar_ficha": {
       const errores: string[] = [];
-      for (const [k, v] of Object.entries((args?.datos ?? {}) as Record<string, unknown>)) {
+      // Ciudad/distrito pasan SIEMPRE por cobertura_envio: ahí se resuelve región, nombre repetido, sede única y las
+      // sedes a mostrar. (4-dic: la IA anotaba «provincia, Puno» directo y se saltaba todo eso — explicaba el adelanto
+      // y preguntaba «¿quieres que te diga las sedes?».)
+      const datosIn: Record<string, unknown> = { ...((args?.datos ?? {}) as Record<string, unknown>) };
+      let cobertura: any = null;
+      const lugarDicho = String(datosIn.distrito ?? datosIn.ciudad ?? "").trim();
+      if (lugarDicho && !st.pedido) {
+        const igual = (x?: string) => !!x && limpiaZonaTxt(x) === limpiaZonaTxt(lugarDicho);
+        if (!igual(st.ficha.ciudad?.valor) && !igual(st.ficha.distrito?.valor)) cobertura = ejecutar("cobertura_envio", { lugar: lugarDicho }, st);
+        delete datosIn.ciudad; delete datosIn.distrito; delete datosIn.zona;
+      }
+      for (const [k, v] of Object.entries(datosIn)) {
         const campo = String(k).toLowerCase();
         if (!(CAMPOS as readonly string[]).includes(campo)) { errores.push(`«${campo}» no es un campo de la ficha`); continue; }
         let val = String(v ?? "").trim();
@@ -261,6 +282,7 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
         }
         const err = validarDato(campo, val.toLowerCase());
         if (err) { errores.push(err); continue; }
+        if (campo === "ciudad" && esRegion(val)) { errores.push(`«${val}» es la región, no su ciudad: pregúntale en qué ciudad está (usa cobertura_envio con la región para ver las ciudades).`); continue; }
         // La sede tiene que ser UNA oficina exacta (piloto 4-dic: anotó «Cayma», donde hay 2, eligiendo por el cliente).
         if (campo === "sede" && val) {
           const ciudad = String((args?.datos as any)?.ciudad || st.ficha.ciudad?.valor || st.ultimaCiudad || "");
@@ -286,7 +308,7 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       // Qué falta para el pedido DESPUÉS de anotar (piloto 4-dic: anotó lo último en este mismo turno y, como el aviso de
       // «ya están todos» solo lo vio al empezar, le pidió una dirección que en provincia no se usa en vez de cerrar).
       const pedido = st.pedido ? "pedido ya creado" : faltanPara(st.ficha);
-      return { ok: !errores.length, ficha: st.ficha, pedido, ...(errores.length ? { errores } : {}) };
+      return { ok: !errores.length, ficha: st.ficha, pedido, ...(errores.length ? { errores } : {}), ...(cobertura ? { cobertura } : {}) };
     }
     case "borrar_dato": { delete st.ficha[String(args?.campo ?? "").toLowerCase()]; return { ok: true, ficha: st.ficha }; }
     case "crear_pedido": {
@@ -370,7 +392,7 @@ function revisar(texto: string, st: { e: EntradaCerebro; ficha: FichaCliente; mo
     const nLista = (texto.match(/^\s*🔹/gmu) ?? []).length;
     if (!st.ficha.cantidad?.valor && nLista > 0 && nLista < nOps) {
       v.push(`Mostraste ${nLista} de las ${nOps} opciones de precio. Si no eligió cuántas, muéstrale TODAS (una línea 🔹 por opción) y no calcules el total de una sola.`);
-    } else if (!st.ficha.cantidad?.valor && nLista > 0 && /^\s*\*?(total:?\s*)?\*?S\/\s?\d+(?:[.,]\d{1,2})?\*?\s*$/imu.test(texto)) {
+    } else if (!st.ficha.cantidad?.valor && nLista > 0 && (/^\s*\*?(total:?\s*)?\*?S\/\s?\d+(?:[.,]\d{1,2})?\*?\s*$/imu.test(texto) || /(?<![\p{L}])total(?![\p{L}])/iu.test(texto))) {
       v.push("Debajo de la lista de precios pusiste un total suelto, y todavía no eligió cuántas: quítalo.");
     }
   }
