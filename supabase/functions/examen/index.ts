@@ -75,6 +75,7 @@ async function reiniciar(channelId: string, contactId: string): Promise<void> {
     db.from("flow_runs").delete().eq("contact_id", contactId),
     db.from("sequence_subscriptions").delete().eq("contact_id", contactId),
     db.from("contact_events").delete().eq("contact_id", contactId),
+    db.from("contact_ia_costo").delete().eq("contact_id", contactId),   // el contador de IA del chat vuelve a cero
     db.from("contact_tags").delete().eq("contact_id", contactId),
     db.from("contact_field_values").delete().eq("contact_id", contactId),
     db.from("orders").delete().eq("contact_id", contactId),

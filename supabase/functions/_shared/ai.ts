@@ -5,6 +5,13 @@
 // aquí. La key nunca vive en el repo ni en el navegador.
 // ═══════════════════════════════════════════════════════════════════
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
+// 💸 El CHAT al que pertenece cada llamada a la IA (4-dic-2026: «¿cuánta plata de IA consume un chat?»). runEngine
+// corre el turno dentro de `chatDeLaIA.run({ contactId })` y registraUso suma el costo a ese contacto
+// (contact_ia_costo, migración 0158), sin pasar el contacto por las decenas de llamadas a runAI.
+export const chatDeLaIA = new AsyncLocalStorage<{ contactId: string }>();
+
 // ── Endpoints y modelos por defecto de cada proveedor ──────────────
 // 💸 "Sin configurar" tiene que significar BARATO, no caro. Estos defaults solo entran
 // cuando no hay modelo en el nodo, ni en el perfil de rol, ni en la perilla del canal —
@@ -149,6 +156,14 @@ async function registraUso(
       p_cache: _cache,
     });
     if (error) console.error("[ai_usage_add]", error.message);
+    // …y al chat del turno, si lo hay (la IA de un turno del motor).
+    const _ct = chatDeLaIA.getStore()?.contactId;
+    if (_ct) {
+      const { error: eC } = await call.db.rpc("ia_costo_contacto_add", {
+        p_contact_id: _ct, p_channel_id: call.channelId, p_costo: costo, p_in: _in, p_out: _out,
+      });
+      if (eC) console.error("[ia_costo_contacto_add]", eC.message);
+    }
   } catch (_) { /* el contador nunca tumba una llamada */ }
 }
 

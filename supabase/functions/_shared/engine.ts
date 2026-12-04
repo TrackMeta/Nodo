@@ -5,7 +5,7 @@
 // Respeta el lock por contacto (un solo run activo/esperando).
 // ═══════════════════════════════════════════════════════════════════
 import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { anotarUsoIA, imageBlock, runAI, transcribeAudio, type ContentBlock, type Provider } from "./ai.ts";
+import { anotarUsoIA, chatDeLaIA, imageBlock, runAI, transcribeAudio, type ContentBlock, type Provider } from "./ai.ts";
 import { responderVendedor } from "./vendedor/cerebro.ts";
 import { calcularTotal, sedeDeLaLista } from "./vendedor/herramientas.ts";
 import { sendCapiEvent, maybePurchase, maybePurchaseUpsell } from "./capi.ts";
@@ -179,6 +179,12 @@ async function resolverAnguloContacto(db: SupabaseClient, channelId: string, con
 // procede IGUAL (jamás se descarta el evento). El lock tiene TTL (se auto-libera
 // si un worker muere) y se suelta en `finally` sólo si seguimos siendo el dueño.
 export async function runEngine(
+  db: SupabaseClient, channelId: string, contactId: string, event: EngineEvent,
+) {
+  // 💸 Todo lo que la IA gaste en este turno se suma a ESTE chat (ver chatDeLaIA en ai.ts).
+  return await chatDeLaIA.run({ contactId }, () => runEngineTurno(db, channelId, contactId, event));
+}
+async function runEngineTurno(
   db: SupabaseClient, channelId: string, contactId: string, event: EngineEvent,
 ) {
   marcaArranque(contactId, "motor");

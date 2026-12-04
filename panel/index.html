@@ -906,6 +906,7 @@ import { waScreenHtml, waBubbles, seqBrand } from "./seq-editor.js?v=27";
 import { mountDateRange, computePreset, rangeLabel, ymd, ymdTZ as ymdLima, getTZ } from "./date-range.js";
 import * as O from "./orders.js";
 import { esCampoInterno, esValorPresentable, wireMemoriaChips, origenLabel, latestOrder, remitenteDe, pedidoResumenHtml, printRotulo, openEditarPedido, openVentaManual, ventaChipsHtml, openMetaDetalle, injectExtrasCss, sec, copilotoEtapa, copilotoCardHtml, wireCopiloto, EMBUDO_STAGES, stagePickerHtml } from "./contact-extras.js";
+import { cargarCostoIa, costoIaFila, numerosPedidoHtml } from "./costo-ia.js?v=1";
 import { norm, pageAll, enTrozos, conRegion, ventanaAnuncio, FEP_DIAS } from "./shell.js";
 import { eliminarContacto } from "./contacto-borrar.js?v=1";
 import { tarjetaArchivo } from "./archivo-tarjeta.js?v=1";
@@ -1905,7 +1906,7 @@ async function loadContactPanel(c){
     </div>
     <div class="cx-skel"><div class="cx-skrow sm"></div><div class="cx-skrow"></div><div class="cx-skrow sm"></div><div class="cx-skrow"></div></div>`;
   const cSel=(prod)=>`id,nombre,wa_id,stage,bot_activo,bloqueado,no_remarketing,source,ad_id,ctwa_clid,ad_ref,primera_interaccion,ultimo_mensaje_cliente_at,ultimo_mensaje_at,created_at,memoria_ia${prod?",product_id,product:products(nombre,emoji)":""}`;
-  const [ctRes, tagsRes, ctagsRes, fieldsRes, valsRes, msgRes, runsRes, subsRes, evRes, orderRes] = await Promise.all([
+  const [ctRes, tagsRes, ctagsRes, fieldsRes, valsRes, msgRes, runsRes, subsRes, evRes, orderRes, iaRes] = await Promise.all([
     supa.from("contacts").select(cSel(true)).eq("id",c.id).maybeSingle().then(r=> r.error ? supa.from("contacts").select(cSel(false)).eq("id",c.id).maybeSingle() : r),
     supa.from("tags").select("id,nombre,color").eq("channel_id", state.channelId).order("nombre"),
     supa.from("contact_tags").select("tag_id").eq("contact_id", c.id),
@@ -1919,6 +1920,7 @@ async function loadContactPanel(c){
     supa.from("sequence_subscriptions").select("id,estado,paso_actual,suscrito_at,sequence:sequences(nombre,pasos)").eq("contact_id", c.id).order("suscrito_at",{ascending:false}),
     supa.from("contact_events").select("*").eq("contact_id", c.id).order("created_at",{ascending:false}).limit(100),
     latestOrder(supa, c.id),
+    cargarCostoIa(supa, c.id),
   ]);
   if (state.contactId !== c.id) return; // cambió de chat mientras cargaba
   let capiEvt=null, adMeta=null, adClicks=[], adMetas={};
@@ -1938,6 +1940,7 @@ async function loadContactPanel(c){
   ]);
   if (state.contactId !== c.id) return; // ese await también es una ventana: sin esto la ficha de A se pintaba en el chat de B
   panelData = {
+    ia: iaRes || null,
     contact: ctRes.data || c,
     order: orderRes || null,
     capiEvt,
@@ -2056,6 +2059,7 @@ function renderContactPanel(){
     <div class="kv"><span class="k">País</span><span class="v">${prefixLook(contact.wa_id, COUNTRY_BY_PREFIX, "—")}</span></div>
     <div class="kv"><span class="k">Hora local</span><span class="v">${localTime(contact.wa_id)}</span></div>
     <div class="kv"><span class="k">Origen</span><span class="v">${esc(origenLabel(contact.source))}</span></div>
+    ${costoIaFila(panelData.ia)}
     ${contact.product?`<div class="kv"><span class="k">Producto</span><span class="v">${emoji?esc(emoji)+" ":""}${esc(contact.product.nombre||"")}</span></div>`:""}
     <div class="kv"><span class="k">Primer contacto</span><span class="v">${fmtDate(contact.primera_interaccion||contact.created_at)}</span></div>
     <div class="kv"><span class="k">Último mensaje</span><span class="v" title="${contact.ultimo_mensaje_cliente_at?fmtFull(contact.ultimo_mensaje_cliente_at):''}">${contact.ultimo_mensaje_cliente_at?rel(contact.ultimo_mensaje_cliente_at):"—"}</span></div>`;
@@ -2127,6 +2131,7 @@ function renderContactPanel(){
     ${!isTest && order && !O.esPerdido(order) && !O.esCerrado(order)?`<details class="cx-fichahint"><summary>${icon("check")}<span>Venta registrada</span><span class="cx-fh-q">¿por qué cambió el botón?</span></summary><div class="cx-fh-body">Ya hay un pedido en curso, por eso «Registrar venta a mano» se cambió por <b>Editar pedido</b> ↑ (evita crear pedidos duplicados). Muévelo o corrígelo desde ahí. El botón vuelve como «Registrar otra venta» cuando este pedido se cierre o se pierda.</div></details>`:""}
     ${cet?copilotoCardHtml(order, cet, compFallback):""}
     ${order?sec("Pedido", pedidoResumenHtml(order), {open:true}):""}
+    ${order?sec("Números del pedido", numerosPedidoHtml(order, panelData.ia)):""}
     ${order?`<div style="padding:0 2px">${ventaChipsHtml(order, capiEvt)}</div>`:""}
     ${!isTest && (!order || O.esPerdido(order) || O.esCerrado(order))?`<div class="cx-actions" style="margin-top:8px"><button class="cx-btn" id="pVentaManual" title="${order&&O.esCerrado(order)?"Registrar una NUEVA venta (recompra) que cerraste por fuera, sin tocar el pedido anterior":"Registrar una venta que cerraste por fuera (llamada, otro número): crea el pedido, entrega el link si es digital y la atribuye a Meta"}">${icon("dollar")} ${order&&O.esCerrado(order)?"Registrar otra venta":"Registrar venta a mano"}</button></div>`:""}
     ${miaCard}
