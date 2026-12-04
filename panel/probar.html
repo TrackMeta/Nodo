@@ -359,7 +359,8 @@
 
 <script type="module">
 import { supa, mountShell, toast, icon, confirmDialog, askChoice, askText, waFmt, SUPABASE_URL, SUPABASE_ANON_KEY, conRegion } from "./shell.js";
-import { waScreenHtml, waBubbles, seqBrand } from "./seq-editor.js?v=26";
+import { subirArchivo } from "./subir-archivo.js?v=1";
+import { waScreenHtml, waBubbles, seqBrand } from "./seq-editor.js?v=27";
 import * as O from "./orders.js";
 import { getTZ } from "./date-range.js";
 import { tarjetaArchivo } from "./archivo-tarjeta.js?v=1";
@@ -719,8 +720,8 @@ async function prepararAdjunto(file){
     previewUrl:(file.type||"").startsWith("image/") ? URL.createObjectURL(file) : null };
   pintarAdjunto();
   try {
-    const dataUrl = await fileToDataURL(file);
-    const up = await (await callFn("media-upload", { channel_id:st.channelId, filename:file.name, content_type:file.type, data:dataUrl })).json();
+        const _sub = await subirArchivo({ supa, channelId: st.channelId, file });   // directo a Supabase (subir-archivo.js)
+    const up = _sub.data || { error: (_sub.error && _sub.error.message) || "No se pudo subir" };
     if (!adjunto || adjunto.file !== file) return;   // lo quitaron mientras subía
     if (!up.url) { adjunto.subiendo = false; adjunto.error = up.detalle || up.error || "No se pudo subir"; pintarAdjunto(); return; }
     adjunto.url = up.url; adjunto.kind = up.kind || adjunto.kind; adjunto.subiendo = false;
@@ -734,8 +735,8 @@ async function sendAttachment(file){
   if(!st.contactId) return; if(file.size>16*1024*1024){ toast("Archivo muy grande (máx 16 MB)",true); return; }
   $("attachBtn").disabled=true; toast("Subiendo…");
   try{
-    const dataUrl=await fileToDataURL(file);
-    const up=await (await callFn("media-upload",{ channel_id:st.channelId, filename:file.name, content_type:file.type, data:dataUrl })).json();
+        const _sub = await subirArchivo({ supa, channelId: st.channelId, file });   // directo a Supabase (subir-archivo.js)
+    const up = _sub.data || { error: (_sub.error && _sub.error.message) || "No se pudo subir" };
     if(!up.url){ toast(up.detalle||up.error||"No se pudo subir",true); return; }
     const media={ kind:up.kind, url:up.url, mime:file.type, filename:file.name };
     if(st.testAs==="bot"){ const { error:eIns }=await supa.from("messages").insert({ channel_id:st.channelId, contact_id:st.contactId, direction:"out", type:media.kind, content:{ media_url:media.url, caption:"", mime:media.mime, filename:media.filename }, status:"sent" }); if(eIns){ toast(msgRls(eIns),true); return; } }

@@ -1,6 +1,7 @@
 // Chat abierto: hilo, enviar (texto, archivos, nota de voz, respuestas rápidas, plantillas), sugerencias de la IA,
 // tomar/devolver al bot y la ventana de 24 h. Mismas funciones edge y reglas que la Bandeja.
 import { A, $, $$, esc, ic, on, emit, supa, callFn, invoke, avatar, quienDe, whoTxt, hhmm, fmtDiaLargo, abrirCapa, capaAbierta, cerrarCapa, cerrarTodo, ir, abrirHoja, cerrarHoja, hoja, confirmar, toast, verFoto, TZ } from "./app.js";
+import { subirArchivo } from "../subir-archivo.js";
 import { CHATS } from "./chats.js";
 import { copilotoEtapa, MEDIA_LABEL } from "./comun.js";
 import { waFmt } from "../shell.js";
@@ -480,9 +481,10 @@ async function subirYEnviar(blob, ct, kind, caption, nombre) {
   if (!(await okManual())) return;
   const cid = C.cid;
   toast(kind === "audio" ? "Enviando nota de voz…" : "Subiendo…");
-  const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
   const filename = nombre || blob.name || `archivo.${ct.split("/")[1] || "bin"}`;
-  const up = await callFn("media-upload", { channel_id: A.ch, filename, content_type: ct, data });
+  // Directo a Supabase, sin base64 (subir-archivo.js): un video grande ya no ahoga a la función.
+  const _sub = await subirArchivo({ supa, channelId: A.ch, file: blob, filename, contentType: ct });
+  const up = { ok: !!_sub.data, data: _sub.data || { detalle: _sub.error && _sub.error.message } };
   if (!up.ok || !up.data?.url) { toast("No se pudo subir: " + (up.data?.detalle || up.data?.error || "error"), true); return; }
   const r = await callFn("whatsapp-send", { channel_id: A.ch, contact_id: cid, media: { kind: up.data.kind || kind, url: up.data.url, mime: ct, filename }, text: (caption || "").slice(0, 1024) });
   if (!r.ok) { toast(errorEnvio(r.data), true); return; }

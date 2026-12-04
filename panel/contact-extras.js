@@ -14,6 +14,7 @@
 //  · EXTRAS_CSS       — estilos de las tarjetas nuevas (una sola fuente)
 // ═══════════════════════════════════════════════════════════════════
 import * as O from "./orders.js";
+import { subirArchivo } from "./subir-archivo.js?v=1";
 import { toast, icon, norm, esUbicacionCompartida, ventanaAnuncio } from "./shell.js";
 import { cargarListas, sugerirAgencia, faltanObligatorios } from "./courier-export.js?v=3";
 import { ubicacionDe, direccionEscrita, aUrlMapa, filaQR, QR_CSS, QR_HEAD, QR_SCRIPT } from "./rotulo-qr.js?v=3";
@@ -1065,10 +1066,7 @@ export async function openDespachoModal(o, deps) {
         if (file.size > 16 * 1024 * 1024) { toast("Archivo muy grande (máx 16 MB)", true); return; }
         toast("Subiendo…");
         try {
-          const dataURL = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
-          const { data, error } = await supa.functions.invoke("media-upload", {
-            body: { channel_id: channelId, filename: file.name, content_type: file.type, data: dataURL },
-          });
+                    const { data, error } = await subirArchivo({ supa, channelId: channelId, file });   // directo a Supabase (subir-archivo.js)
           if (error || !data?.url) { toast("No se pudo subir el archivo", true); return; }
           foto = data.url; fotoKind = data.kind || (file.type.startsWith("image/") ? "image" : "document");
           pintaFoto(); toast("Foto lista");
@@ -2221,8 +2219,7 @@ export async function openDespachoLoteModal(orders, deps) {
     const fotos = {};
     orders.forEach((o) => { const s = o.shipping || {}; if (s.guia_foto) fotos[o.id] = { url: s.guia_foto, kind: s.guia_foto_kind || "image" }; });
     const subirFoto = async (file) => {
-      const dataURL = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
-      const { data, error } = await supa.functions.invoke("media-upload", { body: { channel_id: channelId, filename: file.name, content_type: file.type, data: dataURL } });
+            const { data, error } = await subirArchivo({ supa, channelId: channelId, file });   // directo a Supabase (subir-archivo.js)
       if (error || !data?.url) return null;
       return { url: data.url, kind: data.kind || (file.type.startsWith("image/") ? "image" : "document") };
     };

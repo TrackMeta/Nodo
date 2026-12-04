@@ -1,4 +1,5 @@
 import { revisarNegocio, avisosHtml } from "./revisar-textos.js";
+import { subirArchivo } from "./subir-archivo.js?v=1";
 import { TONOS, compileNegocio, fusionarNegocio } from "./negocio-texto.js";
 import { supa, mountShell, toast, icon, confirmDialog, askChoice, askText, guardUnsaved, markClean, confirmDescartar, updateChannel, pageAll } from "./shell.js";
 import { mountDateRange, computePreset, ymd as ymdDia, startOfDayTZ, endOfDayTZ } from "./date-range.js";
@@ -590,8 +591,7 @@ function pickImg(arr, after){
   inp.onchange=async()=>{
     const file=inp.files&&inp.files[0]; if(!file) return; toast("Subiendo…");
     try{
-      const dataURL=await new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(file); });
-      const { data,error }=await supa.functions.invoke("media-upload",{ body:{ channel_id:st.channelId, filename:file.name, content_type:file.type, data:dataURL } });
+            const { data, error } = await subirArchivo({ supa, channelId: st.channelId, file });   // directo a Supabase (subir-archivo.js)
       if(error||!data?.url){ toast("No se pudo subir la imagen",true); return; }
       arr.push({ url:data.url, mime:file.type, filename:file.name }); toast("Imagen agregada"); after&&after();
     }catch(e){ toast("Error al subir",true); }

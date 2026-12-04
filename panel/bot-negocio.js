@@ -1,4 +1,5 @@
 import { revisarNegocio, avisosHtml } from "./revisar-textos.js";
+import { subirArchivo } from "./subir-archivo.js?v=1";
 import { TONOS, compileNegocio, fusionarNegocio } from "./negocio-texto.js";
 import { supa, mountShell, toast, icon, askText, guardUnsaved, markClean, markDirty, isDirty, confirmDialog, confirmDescartar, updateChannel, usuarioActual } from "./shell.js";
 import { cargarListas } from "./courier-export.js?v=3";
@@ -171,8 +172,7 @@ function pickNegMedia(kind, onDone){
     if(file.size>16*1024*1024){ toast("Archivo muy grande (máx 16 MB)",true); return; }
     toast("Subiendo…");
     try{
-      const dataURL=await new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(file); });
-      const { data,error }=await supa.functions.invoke("media-upload",{ body:{ channel_id:st.channelId, filename:file.name, content_type:file.type, data:dataURL } });
+            const { data, error } = await subirArchivo({ supa, channelId: st.channelId, file });   // directo a Supabase (subir-archivo.js)
       if(error||!data?.url){ toast("No se pudo subir el archivo",true); return; }
       const arr=st.form.multimedia=st.form.multimedia||[];
       const base=String((file.name||"archivo").replace(/\.[^.]+$/,"")).replace(/[^\w-]/g,"").toLowerCase().slice(0,20)||"archivo";

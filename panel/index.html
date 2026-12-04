@@ -901,7 +901,8 @@ try{ if(/\/panel\/?$/.test(location.pathname) && !location.search && !location.h
 
 <script type="module">
 import { supa, getChannel, mountShell, toast, icon, confirmDialog, askChoice, askText, waFmt, SUPABASE_URL, SUPABASE_ANON_KEY } from "./shell.js";
-import { waScreenHtml, waBubbles, seqBrand } from "./seq-editor.js?v=26";
+import { subirArchivo } from "./subir-archivo.js?v=1";
+import { waScreenHtml, waBubbles, seqBrand } from "./seq-editor.js?v=27";
 import { mountDateRange, computePreset, rangeLabel, ymd, ymdTZ as ymdLima, getTZ } from "./date-range.js";
 import * as O from "./orders.js";
 import { esCampoInterno, esValorPresentable, wireMemoriaChips, origenLabel, latestOrder, remitenteDe, pedidoResumenHtml, printRotulo, openEditarPedido, openVentaManual, ventaChipsHtml, openMetaDetalle, injectExtrasCss, sec, copilotoEtapa, copilotoCardHtml, wireCopiloto, EMBUDO_STAGES, stagePickerHtml } from "./contact-extras.js";
@@ -3288,10 +3289,8 @@ async function prepararAdjunto(file) {
   };
   pintarAdjunto();
   try {
-    const dataUrl = await fileToDataURL(file);
-    const up = await (await callFn("media-upload", {
-      channel_id: state.channelId, filename: file.name, content_type: file.type, data: dataUrl,
-    })).json();
+        const _sub = await subirArchivo({ supa, channelId: state.channelId, file });   // directo a Supabase (subir-archivo.js)
+    const up = _sub.data || { error: (_sub.error && _sub.error.message) || "No se pudo subir" };
     // Se pudo quitar (o cambiar de chat) mientras subía: no se pisa lo que haya ahora.
     if (!adjunto || adjunto.file !== file) return;
     if (!up.url) { adjunto.subiendo = false; adjunto.error = up.detalle || up.error || "No se pudo subir"; pintarAdjunto(); return; }
@@ -3368,8 +3367,8 @@ async function sendAttachment(file){
   { const bad = excesoAdjunto(file); if (bad) { toast(bad, true); return; } }
   $("attachBtn").disabled = true; toast("Subiendo…");
   try {
-    const dataUrl = await fileToDataURL(file);
-    const up = await (await callFn("media-upload", { channel_id: state.channelId, filename: file.name, content_type: file.type, data: dataUrl })).json();
+        const _sub = await subirArchivo({ supa, channelId: state.channelId, file });   // directo a Supabase (subir-archivo.js)
+    const up = _sub.data || { error: (_sub.error && _sub.error.message) || "No se pudo subir" };
     if (!up.url) { toast(up.detalle || up.error || "No se pudo subir", true); return; }
     const media = { kind: up.kind, url: up.url, mime: file.type, filename: file.name };
     if (state.isTest) {

@@ -388,6 +388,7 @@
 
 <script type="module">
 import { supa, getChannel, mountShell, toast, icon, askText, confirmDialog, guardUnsaved, markClean, markDirty, isDirty, updateChannel, patchProductConfig, pageAll, usuarioActual } from "./shell.js";
+import { subirArchivo } from "./subir-archivo.js?v=1";
 // 🧩 (13-nov) Tipos que vende la cuenta: se leen de las marcas que pone shell.js en <html> (data-sin-fisico/digital/microapp).
 // No se importan de shell.js a propósito: con un shell.js viejo en caché, un import nuevo tumbaría la página entera.
 const tiposCuenta=()=>{ const t=["fisico","digital","microapp"].filter(x=>!document.documentElement.hasAttribute("data-sin-"+x)); return t.length?t:["fisico","digital","microapp"]; };
@@ -414,7 +415,7 @@ async function avPermitido(){
 let AV = false;
 let Fbar = null;
 import { botonesHtml, wireBotones, limpiaBotones } from "./bubble-buttons.js";
-import { mountStepsEditor, mountMensajeEditor, waScreenHtml, waBubbles, seqBrand, subeRevSiCambio, fotoVariantes, versionEnVista } from "./seq-editor.js?v=26";
+import { mountStepsEditor, mountMensajeEditor, waScreenHtml, waBubbles, seqBrand, subeRevSiCambio, fotoVariantes, versionEnVista } from "./seq-editor.js?v=27";
 const $ = (id) => document.getElementById(id);
 const st = { channelId:null, prod:null, versions:[], tab:"datos", list:[], folder:"__all", claseFilter:"todos", gv:"catalogo", hub:null };
 // Carpeta del producto (nombre con su emoji) para agrupar sus flujos y secuencias.
@@ -2154,8 +2155,7 @@ function pickMediaTo(kind, arr, onDone, syncCfg, tagBase){
     if(file.size>16*1024*1024){ toast("Archivo muy grande (máx 16 MB)",true); return; }
     toast("Subiendo…");
     try{
-      const dataURL=await new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(file); });
-      const { data,error }=await supa.functions.invoke("media-upload",{ body:{ channel_id:st.channelId, filename:file.name, content_type:file.type, data:dataURL } });
+            const { data, error } = await subirArchivo({ supa, channelId: st.channelId, file });   // directo a Supabase (subir-archivo.js)
       if(error||!data?.url){ toast("No se pudo subir el archivo",true); return; }
       const base=String(tagBase||(file.name||"archivo").replace(/\.[^.]+$/,"")).replace(/[^\w-]/g,"").toLowerCase().slice(0,20)||"archivo";
       let tag=base, n=2; while(arr.some(x=>x.tag===tag)) tag=base+"_"+n++;
@@ -4239,8 +4239,7 @@ function pickEntregaFile(v,onDone){
     if(file.size>16*1024*1024){ toast("Archivo muy grande (máx 16 MB)",true); return; }
     toast("Subiendo…");
     try{
-      const dataURL=await new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(file); });
-      const { data,error }=await supa.functions.invoke("media-upload",{ body:{ channel_id:st.channelId, filename:file.name, content_type:file.type, data:dataURL } });
+            const { data, error } = await subirArchivo({ supa, channelId: st.channelId, file });   // directo a Supabase (subir-archivo.js)
       if(error||!data?.url){ toast("No se pudo subir el archivo",true); return; }
       v.entrega=Array.isArray(v.entrega)?v.entrega:[];
       v.entrega.push({ tipo:"archivo", url:data.url, nombre:(file.name||"").replace(/\.[^.]+$/,""), filename:file.name, media_kind:data.kind||"document" });

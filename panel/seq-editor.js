@@ -8,6 +8,7 @@
 // de Acción por paso (mensaje/plantilla/flujo). Guarda editando seq.pasos EN SITIO;
 // cada página persiste con su propio botón (por eso el módulo expone normalize()).
 import { supa, icon, toast, confirmDialog } from "./shell.js";
+import { subirArchivo } from "./subir-archivo.js?v=1";
 import { botonesHtml, wireBotones, limpiaBotones } from "./bubble-buttons.js";
 
 const esc = (s)=> (s??"").toString().replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -384,8 +385,7 @@ function hazComposer({ channelId, angulos, soloAngulo = "", grupo = null }){
       if(file.size>16*1024*1024){ toast("Archivo muy grande (máx 16 MB)",true); return; }
       toast("Subiendo…");
       try{
-        const dataURL=await new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(file); });
-        const { data,error }=await supa.functions.invoke("media-upload",{ body:{ channel_id:channelId, filename:file.name, content_type:file.type, data:dataURL } });
+                const { data, error } = await subirArchivo({ supa, channelId: channelId, file });   // directo a Supabase (subir-archivo.js)
         if(error||!data?.url){ toast("No se pudo subir el archivo",true); return; }
         v.bubbles.push({ media_kind:data.kind||kind, media_url:data.url, mime:file.type, filename:file.name, caption:"" });
         toast("Archivo agregado"); composer(box,paso);

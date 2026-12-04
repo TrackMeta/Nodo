@@ -6,6 +6,7 @@
 // FRESCO, así no pisa a las otras ni a «Ajustes de pagos» (Pagos por validar) ni a Bot → Atención.
 // ═════════════════════════════════════════════════════════════════════════
 import { supa, toast, icon, confirmDialog, updateChannel } from "./shell.js";
+import { subirArchivo } from "./subir-archivo.js?v=1";
 import { attachVarPicker } from "./var-picker.js?v=2";
 import { asegurarEstilos } from "./ventana-ajustes.js";
 
@@ -194,8 +195,7 @@ export async function abrirAjustesPedidos(channelId, seccion) {
           if (file.size > 16 * 1024 * 1024) { toast("Archivo muy grande (máx 16 MB)", true); return; }
           toast("Subiendo…");
           try {
-            const dataURL = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
-            const { data, error: e } = await supa.functions.invoke("media-upload", { body: { channel_id: channelId, filename: file.name, content_type: file.type, data: dataURL } });
+                        const { data, error: e } = await subirArchivo({ supa, channelId: channelId, file });   // directo a Supabase (subir-archivo.js)
             if (e || !data?.url) { toast("No se pudo subir el archivo", true); return; }
             (av[k] = av[k] || {}).media = { media_kind: data.kind || "image", media_url: data.url, mime: file.type, filename: file.name };
             toast("Archivo adjunto — recuerda guardar"); listo();

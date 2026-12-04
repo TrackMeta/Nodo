@@ -212,6 +212,7 @@
 <script src="https://cdn.jsdelivr.net/npm/drawflow@0.0.59/dist/drawflow.min.js"></script>
 <script type="module">
 import { supa, mountShell, toast, icon, askText, confirmDialog } from "./shell.js";
+import { subirArchivo } from "./subir-archivo.js?v=1";
 import { NODE_TYPES, nodeHtml, nodeIcon, decorateNode, installCanvas, mountZoomControls, autoLayout, ACCION_LABELS } from "./flow-canvas.js";
 import { mountFolders } from "./folder-bar.js?v=3";
 // 🔐 ¿Esta cuenta ve «Avanzado» (Flujos y Campos)? Se pregunta a shell.js, pero SIN
@@ -422,8 +423,7 @@ function pickMediaInto(arr, kind, after){
   inp.onchange=async()=>{
     const file=inp.files&&inp.files[0]; if(!file) return; toast("Subiendo…");
     try{
-      const dataURL=await new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(file); });
-      const { data,error }=await supa.functions.invoke("media-upload",{ body:{ channel_id:st.channelId, filename:file.name, content_type:file.type, data:dataURL } });
+            const { data, error } = await subirArchivo({ supa, channelId: st.channelId, file });   // directo a Supabase (subir-archivo.js)
       if(error||!data?.url){ toast("No se pudo subir el archivo",true); return; }
       arr.push({ media_kind:data.kind||kind, media_url:data.url, mime:file.type, filename:file.name, caption:"" });
       toast("Archivo agregado"); after&&after();
