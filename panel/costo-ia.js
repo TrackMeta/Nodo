@@ -78,8 +78,17 @@ function cssNp() {
   const st = document.createElement("style"); st.textContent = NP_CSS; document.head.appendChild(st);
 }
 export function numerosPedidoHtml(o, ia) {
-  if (!o) return "";
   cssNp();
+  // Sin pedido todavía: lo que va gastando la IA en el chat (4-dic, Rodrigo: «no aparecen los números» mientras
+  // el cliente todavía elegía). Al crearse el pedido sale la cuenta completa.
+  if (!o) {
+    const col = "var(--ia, #a855f7)";
+    const v = ia ? (ia.local != null ? fmt(ia.local, ia.moneda) : `US$ ${ia.usd.toFixed(4)}`) : fmt(0, "PEN");
+    return `<div class="np">
+      <div class="np-rows"><div class="np-row"><span class="np-ic" style="color:${col};background:color-mix(in srgb,${col} 14%,transparent)">${icon("robot")}</span><span class="np-k">IA de este chat<small>${esc(ia ? `${ia.llamadas} ${ia.llamadas === 1 ? "llamada" : "llamadas"} a la IA` : "todavía nada")}</small></span><span class="np-v"><b>${esc(v)}</b></span></div></div>
+      <div class="np-nota">Todavía no hay pedido. Cuando se cree, aquí sale la venta, los costos y lo que te queda.</div>
+    </div>`;
+  }
   const s = o.shipping || {}, cur = o.currency || "PEN";
   const bumps = (o.order_bumps || []).reduce((a, b) => a + (Number(b?.precio) || 0), 0);
   const venta = (Number(o.amount) || 0) + bumps;

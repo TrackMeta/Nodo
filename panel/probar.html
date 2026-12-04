@@ -368,7 +368,7 @@ import * as O from "./orders.js";
 import { getTZ } from "./date-range.js";
 import { tarjetaArchivo } from "./archivo-tarjeta.js?v=1";
 import { esCampoInterno, esValorPresentable, wireMemoriaChips, origenLabel, latestOrder, remitenteDe, pedidoResumenHtml, printRotulo, openEditarPedido, injectExtrasCss, sec, copilotoEtapa, copilotoCardHtml, wireCopiloto, stagePickerHtml } from "./contact-extras.js";
-import { cargarCostoIa, costoIaFila, numerosPedidoHtml } from "./costo-ia.js?v=3";
+import { cargarCostoIa, costoIaFila, numerosPedidoHtml } from "./costo-ia.js?v=4";
 injectExtrasCss();
 const $=(id)=>document.getElementById(id);
 // Hora en la zona del NEGOCIO (Ajustes), no Lima fija. Se resuelve al formatear para que
@@ -999,7 +999,7 @@ function renderContactPanel(){
     ${order?sec("Pedido", pedidoResumenHtml(order), {open:true}):""}
     ${miaCard}
     ${sec("Etapa del embudo", stageBody, {open:true})}
-    ${order?sec("Números del pedido", numerosPedidoHtml(order, panelData.ia), {open:true}):""}
+    ${sec(order?"Números del pedido":"Números del chat", numerosPedidoHtml(order, panelData.ia), {open:true})}
     ${sec("Etiquetas", tagsBody, {count:assigned.size})}
     ${sec("Medios enviados", mediaBody, {count:media.length})}
     ${sec("Avanzado", advBody, {open:false})}`;
