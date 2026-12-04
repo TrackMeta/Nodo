@@ -19791,7 +19791,7 @@ function montoSinCombo(run: Run, total: number): number {
 // La lista es la de entrega REAL del negocio, no el mapa político: los clientes
 // dicen "Huaycán" o "Chosica", no "Ate" ni "Lurigancho" (ver migración 0032).
 // ═══════════════════════════════════════════════════════════════════
-type Zona = { nombre: string; grupo: string; cubro: boolean; mismo_dia: boolean; alias?: string[] };
+export type Zona = { nombre: string; grupo: string; cubro: boolean; mismo_dia: boolean; alias?: string[] };
 
 async function loadEntregas(db: SupabaseClient, run: Run): Promise<any | null> {
   const cache = (run as any)._entregas;
@@ -19817,7 +19817,7 @@ const ES_CATEGORIA_NO_LUGAR = /^\s*(provincia|provincias|el\s+interior|interior\
 // Shalom en Casa". Anclado a la frase entera a propósito: "Casa Grande" sí es un distrito.
 const ES_NO_LUGAR_NEUTRO =
   /^\s*(mi\s+)?(casa|cuarto|depa|departamento|domicilio|jato|hogar|oficina|trabajo|chamba|tienda|negocio)\s*$|^\s*(ac[aá]|aqu[ií]|donde\s+vivo|por\s+ac[aá]|por\s+aqu[ií]|en\s+mi\s+casa)\s*$/i;
-const limpiaZona = (s: string) => normalize(s).replace(/[^\w\s]/g, " ").replace(/\s+/g, " ").trim();
+export const limpiaZona = (s: string) => normalize(s).replace(/[^\w\s]/g, " ").replace(/\s+/g, " ").trim();
 
 // ── Envío aéreo (beneficio por zona) ────────────────────────────────
 // Destinos alejados donde el negocio despacha por Shalom AÉREO (llega mucho
@@ -19960,14 +19960,14 @@ const LIMA_GENERICA = new Set([
   // ofrecía oficinas Shalom a un limeño (F5-lhoy, F5-otienda, 2026-09-26: 2 de 2).
   "lima centro", "centro de lima", "el centro de lima", "centro lima", "cercado", "el cercado", "lima centro historico",
 ]);
-function esLimaGenerica(s: string): boolean {
+export function esLimaGenerica(s: string): boolean {
   const n = limpiaZona(s);
   return LIMA_GENERICA.has(n);
 }
 
 // Busca el lugar mencionado contra la lista del negocio. Determinista y gratis:
 // la mayoría de los clientes nombran el distrito tal cual ("soy de SJL").
-function matchZona(zonas: Zona[], texto: string): Zona | null {
+export function matchZona(zonas: Zona[], texto: string): Zona | null {
   const t = " " + limpiaZona(texto) + " ";
   if (t.trim().length < 3) return null;
   // Candidatos (nombre + alias) ordenados de más largo a más corto: "SANTA
@@ -20073,7 +20073,7 @@ function ahoraEnTz(tz: string): { hhmm: string; dia: string; iso: string } {
 // "mañana", "el lunes"… Nunca se adivina: si en 14 días no hay ninguno (config rota o todo
 // apagado), devuelve "" y la IA simplemente no habla de fechas.
 // (Reusa DIA_NOMBRE, declarado arriba para proximaApertura: mismo mapa día→nombre.)
-function proximaEntrega(cfg: any, tz: string): string {
+export function proximaEntrega(cfg: any, tz: string): string {
   const e = cfg?.entregas ?? {};
   const orden = ["dom", "lun", "mar", "mie", "jue", "vie", "sab"];
   const feriados: string[] = Array.isArray(e.feriados_fechas) ? e.feriados_fechas : [];
@@ -20094,7 +20094,7 @@ function proximaEntrega(cfg: any, tz: string): string {
 }
 
 // ¿Se puede entregar HOY en esta zona? Todo calculado, nada opinado.
-function entregaHoy(cfg: any, zona: Zona): { hoy: boolean; motivo: string } {
+export function entregaHoy(cfg: any, zona: Zona): { hoy: boolean; motivo: string } {
   const e = cfg?.entregas ?? {};
   const tz = cfg?.timezone || "America/Lima";
   const { hhmm, dia, iso } = ahoraEnTz(tz);
