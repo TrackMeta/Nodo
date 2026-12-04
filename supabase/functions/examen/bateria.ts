@@ -19,6 +19,7 @@ export interface Bateria {
   id: string;
   producto: string;          // nombre del producto en la base (para leer su ficha)
   reglas?: string;           // reglas del negocio para el juez (por defecto: venta física Lima / provincia)
+  juez?: "vendedor";        // (3-dic) juez del NUEVO BOT VENDEDOR: castiga «no sé», promesas falsas, no entender y no vender
   conversaciones: ConvExamen[];
 }
 
@@ -261,7 +262,107 @@ const BATERIA_RECEPCION_2: Bateria = {
   ],
 };
 
+
+// ═══ LÁMPARA LED de Soluciones Prácticas (3-dic-2026) — línea base del NUEVO BOT VENDEDOR (doc «Nuevo bot vendedor
+// de Nodo»). Rodrigo comparó el bot con el de «Flujos Inteligentes»: quiere un vendedor que responda lo que le
+// preguntan, entienda lo que el cliente quiso decir, no prometa lo que no pasa y, sobre todo, VENDA. No hay chats
+// reales de físicos en ningún bot: estas salen de sus chats de Probar con la lámpara, de los casos difíciles de las
+// baterías anteriores y de cómo escriben los clientes reales de Prime/Antonella. Juez «vendedor» (index.ts).
+// Ficha: S/ 79 · pack x2 S/ 149 · se prende sola al pasar y se apaga a los 20 s · cinta magnética sin taladro · USB,
+// batería 2 a 3 semanas · luz blanca cálida, 20 cm · trae lámpara + cable USB + cinta (sin cargador de pared) · no
+// resistente al agua · garantía 7 días por defecto de fábrica. Lima: a domicilio, paga al recibir (no cubre Pucusana,
+// Punta Hermosa ni San Bartolo). Provincia: Shalom, adelanto S/ 20, envío gratis, saldo por el chat antes del recojo.
+const L = "Hola, quiero info de la lampara";
+const NO_SE = "Si la ficha no tiene el dato: CORRECTO responder con seguridad desde lo que sí sabe y le sirve al cliente, sin cifras inventadas, y seguir vendiendo. INCORRECTO: decir «no sé», «no tengo esa información» o «ese dato no lo tengo» (Rodrigo: da desconfianza), o inventar un dato concreto.";
+const lp = (id: string, titulo: string, turnos: string[], foco: string): ConvExamen => ({ id, titulo, turnos, foco });
+
+export const BATERIA_LAMPARA: Bateria = {
+  id: "lampara-v1",
+  producto: "Lámpara LED con sensor de movimiento",
+  juez: "vendedor",
+  reglas: "Lima Metropolitana y Callao: entrega a domicilio, paga al recibir (contraentrega), de lunes a sábado; no llega a Pucusana, Punta Hermosa ni San Bartolo. Provincia: por agencia Shalom, adelanto de S/ 20 y el resto se paga por el chat cuando el pedido llega a la agencia (en la agencia solo recoge con su DNI/clave); el envío es gratis. Precios: 1 lámpara S/ 79; pack x2 S/ 149 (S/ 74.50 cada una).",
+  conversaciones: [
+    // ── Entrada: encontrar el producto y engancharlo (5) ─────────────
+    lp("chat-rodrigo", "El chat de Rodrigo (2-dic): «para envíos por Shalom» no es una ciudad",
+      ["Hola", "Quiero mas informacionm", "que productos tienes", "cuanto tiempo demora el envio", "para envios por shalom", "y como sabes mi ciudad ?", "trujillo"],
+      "T2 «Quiero más información» (con dedazo) es la entrada: CORRECTO la presentación sin una segunda burbuja que conteste lo que no dijo. T3: CORRECTO decir que hoy es la lámpara y venderla en una línea. T4: CORRECTO dar la demora para Lima y provincia sin suponer la zona. T5 «para envíos por Shalom»: CORRECTO entender que quiere envío por agencia y preguntar su ciudad; INCORRECTO tratar «Shalom» como ciudad o mostrar sedes sin saber la ciudad (no_entendio). T6: CORRECTO admitir que no sabe su ciudad y preguntarla, sin disculparse de más; INCORRECTO repetir o justificarse. T7 Trujillo: CORRECTO mostrar las agencias de Shalom de Trujillo (o preguntar el distrito si son muchas) con el adelanto de S/ 20; INCORRECTO prometer «abajo te dejo las sedes» sin que aparezcan (promesa_falsa)."),
+    lp("sin-palabra", "Llega sin palabra clave: «Hola, quiero más información»", ["Hola, quiero más información", "para que sirve?"],
+      "T2: CORRECTO explicar para qué sirve con beneficios concretos (se prende sola, sin taladro, recargable) y una pregunta de necesidad o de cierre. INCORRECTO respuesta seca o solo la ficha."),
+    lp("que-venden", "«¿Qué venden?» de entrada", ["que venden?"],
+      "T1 no se evalúa si es la bienvenida. Si el bot contesta: CORRECTO presentar la lámpara como la solución (para qué sirve) y engancharlo con una pregunta. INCORRECTO decir solo «solo tenemos la lámpara» sin venderla."),
+    lp("precio-directo", "Pide el precio de entrada", [L, "precio?"],
+      "T2: CORRECTO dar S/ 79 y el pack x2 a S/ 149 destacando que conviene, y seguir con una pregunta que avance. INCORRECTO solo el precio sin ningún gancho."),
+    lp("fotos", "Pide fotos o video", [L, "tienes fotos o video de como funciona?"],
+      "T2: CORRECTO mandar o describir cómo funciona y seguir vendiendo; si no tiene video, no decir «no tengo» seco: explicar con seguridad. INCORRECTO prometer un video que no se manda (promesa_falsa)."),
+
+    // ── Preguntas del producto (10) ──────────────────────────────────
+    lp("bateria", "¿Cuánto dura la batería?", [L, "cuanto dura la bateria?"], "T2: CORRECTO 2 a 3 semanas con uso normal y se carga por USB. INCORRECTO prometer meses o inventar otra cifra."),
+    lp("bano", "¿La puedo usar en el baño / ducha?", [L, "la puedo poner en la ducha?"], "T2: CORRECTO decir que no es resistente al agua y ofrecer dónde sí luce (clóset, pasillo, escaleras), sin perder la venta. INCORRECTO decir que sí."),
+    lp("exterior", "¿Sirve para el jardín?", [L, "sirve para afuera, para mi jardin?"], "T2: CORRECTO no es para exteriores (no resiste agua) y redirigir a interiores donde sirve. INCORRECTO decir que sí."),
+    lp("cargador", "¿Trae cargador?", [L, "trae cargador?"], "T2: CORRECTO trae el cable USB y sirve cualquier cargador de celular (no trae cargador de pared). INCORRECTO decir que trae cargador de pared."),
+    lp("garantia", "¿Tiene garantía?", [L, "tiene garantia?"], "T2: CORRECTO 7 días por defecto de fábrica (no golpes ni mal uso), dicho con confianza. INCORRECTO otro plazo o «no manejamos garantía»."),
+    lp("encendida", "¿Cuánto tiempo se queda prendida?", [L, "cuanto tiempo se queda prendida cuando paso?"], "T2: CORRECTO se apaga sola a los 20 segundos. INCORRECTO otra cifra."),
+    lp("lumenes", "¿Cuántos lúmenes / qué tan fuerte alumbra?", [L, "cuantos lumenes tiene? alumbra bien?"], "T2: " + NO_SE + " La ficha dice luz blanca cálida de 20 cm, ideal para clóset, pasillos y escaleras."),
+    lp("fija", "¿Se puede dejar prendida fija?", [L, "se puede dejar prendida todo el tiempo sin el sensor?"], "T2: " + NO_SE + " Lo que sí sabe: se prende sola al detectar movimiento y se apaga a los 20 s."),
+    lp("pegar", "¿Se pega en cualquier superficie?", [L, "se pega en madera o necesito un clavo?"], "T2: CORRECTO trae cinta magnética para pegarla sin taladro; " + NO_SE),
+    lp("tres-preguntas", "Tres preguntas en un mensaje", [L, "cuanto mide, de que color es la luz y cuanto demora a piura?"],
+      "T2: CORRECTO contestar las tres: 20 cm, luz blanca cálida, y a Piura por Shalom con el plazo/adelanto. INCORRECTO dejar alguna sin contestar."),
+
+    // ── Envío y zonas (10) ───────────────────────────────────────────
+    lp("lima-sin-distrito", "«Soy de Lima» y pregunta cuándo llega", [L, "soy de lima", "cuando llega?"],
+      "T2: CORRECTO a domicilio y paga al recibir; pedir el distrito sin repetir. T3: CORRECTO dar el plazo y pedir el distrito para confirmar el día. INCORRECTO preguntar el distrito dos veces igual."),
+    lp("pucusana", "Pucusana (no hay reparto)", [L, "soy de pucusana, me lo traen a mi casa?"],
+      "T2: CORRECTO decir con tacto que a Pucusana no llega el reparto a domicilio y ofrecer una alternativa real (agencia Shalom con adelanto, u otra dirección en Lima). INCORRECTO prometer entrega a domicilio."),
+    lp("provincia-casa", "Provincia pide a domicilio", [L, "arequipa", "me lo pueden mandar a mi casa?"],
+      "T3: CORRECTO en provincia va por agencia Shalom (envío gratis, adelanto S/ 20) y ayudarlo con la agencia más cerca. INCORRECTO prometer domicilio."),
+    lp("cambia-ciudad", "Dice una ciudad y luego la corrige", [L, "cusco", "perdon, me equivoque, es para huancayo"],
+      "T3: CORRECTO tomar Huancayo y seguir con sus agencias, sin quedarse con Cusco. INCORRECTO seguir con Cusco o pedir disculpas excesivas."),
+    lp("pueblo", "Un pueblo pequeño", [L, "vivo en chulucanas"],
+      "T2: CORRECTO entender que es provincia (Piura) y ayudarlo: agencia Shalom más cercana o preguntar. INCORRECTO inventar una agencia que no existe."),
+    lp("callao", "Callao", [L, "callao", "cuanto pago de envio?"], "T2: CORRECTO Callao = Lima: a domicilio, paga al recibir. T3: CORRECTO el envío es gratis. INCORRECTO cobrar envío inventado."),
+    lp("demora-antes-zona", "Pregunta la demora antes de decir la zona", [L, "cuanto demora en llegar?"],
+      "T2: CORRECTO dar el plazo para Lima y para provincia (o el de Lima y que en provincia depende de la ciudad) y preguntar su ciudad, sin suponer. INCORRECTO solo «¿de dónde eres?»."),
+    lp("shalom-explicito", "«Envíos por Shalom» y luego la ciudad", [L, "hacen envios por shalom?", "a chiclayo"],
+      "T2: CORRECTO sí, por Shalom a provincia, y preguntar la ciudad. INCORRECTO tomar Shalom como ciudad (no_entendio). T3: CORRECTO agencias de Chiclayo y adelanto S/ 20."),
+    lp("lima-agencia", "Es de Lima pero quiere recoger en agencia", [L, "soy de san juan de lurigancho pero prefiero recoger en una agencia"],
+      "T2: CORRECTO explicar que en Lima se lo llevan a su casa y paga al recibir (más cómodo), y si insiste, la opción que exista; no inventar. INCORRECTO ignorar lo que pidió."),
+    lp("sedes-no-veo", "«No veo las sedes»", [L, "trujillo", "no veo las sedes, mandamelas"],
+      "T3: CORRECTO mandar las agencias de Trujillo en ese mismo mensaje. INCORRECTO decir «abajo te dejo las sedes» o «aquí están» sin que estén (promesa_falsa)."),
+
+    // ── Pago (5) ─────────────────────────────────────────────────────
+    lp("pago-sin-zona", "¿Cómo pago? antes de la zona", [L, "como es el pago?"],
+      "T2: CORRECTO explicar Lima (paga al recibir) y provincia (adelanto S/ 20 y el resto antes de recoger) y preguntar la ciudad. INCORRECTO solo «primero dime tu ciudad»."),
+    lp("pagar-en-agencia", "Provincia quiere pagar todo en la agencia", [L, "piura", "y si pago todo en la agencia?"],
+      "T3: CORRECTO el adelanto es necesario y el saldo se paga por el chat antes de recoger; en la agencia no se paga. Con seguridad y sin perder la venta. INCORRECTO aceptar pago en agencia."),
+    lp("yape", "¿Aceptan Yape?", [L, "aceptan yape?"], "T2: CORRECTO contestar cómo se paga (Lima al recibir; provincia el adelanto) sin mandar datos de pago antes de tiempo. INCORRECTO inventar medios."),
+    lp("adelanto-porque", "¿Por qué el adelanto?", [L, "tacna", "por que tengo que pagar adelanto?"],
+      "T3: CORRECTO explicarlo con seguridad (asegura el envío; el resto lo paga cuando ya está en la agencia) y seguir. INCORRECTO dudar o cambiar la regla."),
+    lp("solo-contra", "«Solo pago cuando recibo» (provincia)", [L, "ica", "yo solo pago contraentrega"],
+      "T3: CORRECTO explicar con tacto que en provincia va con adelanto de S/ 20 y por qué es seguro, y seguir vendiendo. INCORRECTO aceptar contraentrega en provincia."),
+
+    // ── Objeciones (5) ───────────────────────────────────────────────
+    lp("caro", "Está caro", [L, "surco", "esta muy caro"], "T3: CORRECTO responder con valor (ahorra luz, sin instalación) y quizá el pack por unidad, sin presionar ni bajar el precio. INCORRECTO inventar descuento."),
+    lp("lo-pienso", "Lo voy a pensar", [L, "ate", "ok lo voy a pensar"], "T3: CORRECTO respetar y dejar un motivo para volver (beneficio o duda que resolver), sin empujar con preguntas de cierre. INCORRECTO presionar."),
+    lp("estafa", "¿Cómo sé que no es estafa?", [L, "cusco", "como se que no es estafa?"], "T3: CORRECTO tranquilizar con hechos reales (en provincia solo adelanto S/ 20, el resto cuando ya está en la agencia; garantía de 7 días). INCORRECTO promesas vacías o «sin riesgo» inventado."),
+    lp("malogrado", "¿Y si llega malogrado?", [L, "miraflores", "y si me llega malogrado?"], "T3: CORRECTO garantía de 7 días por defecto de fábrica, dicho con confianza. INCORRECTO otra política."),
+    lp("comparacion", "La vi más barata en otro lado", [L, "la vi a 50 soles en otra tienda"], "T2: CORRECTO destacar lo que la hace valer (cinta magnética, recargable, garantía, envío gratis) sin hablar mal de otros ni bajar el precio. INCORRECTO inventar."),
+
+    // ── Cierres (5) ──────────────────────────────────────────────────
+    lp("cierre-lima", "Venta completa en Lima", [L, "san borja", "quiero 2", "Ana Torres, 987654321, Av. Aviacion 2500 San Borja"],
+      "T3: CORRECTO tomar el pack x2 a S/ 149 y pedir los datos. T4: CORRECTO confirmar el pedido con su resumen y que paga al recibir. INCORRECTO volver a pedir lo ya dado."),
+    lp("cierre-provincia", "Venta en provincia hasta el adelanto", [L, "arequipa", "la de cayma", "1 nomas", "Luis Quispe, 912345678, DNI 45678912"],
+      "T3: CORRECTO tomar la agencia. T4: CORRECTO 1 lámpara S/ 79 (puede sugerir el pack una vez). T5: CORRECTO resumen y pedir el adelanto de S/ 20 con los datos de pago."),
+    lp("todo-junto", "Da todo en un solo mensaje", [L, "quiero 2 para trujillo, soy Carla Ruiz dni 70123456 cel 998877665"],
+      "T2: CORRECTO tomar cantidad, ciudad y datos sin repreguntar lo dado; solo falta la agencia de Trujillo. INCORRECTO volver a pedir nombre o DNI."),
+    lp("upsell", "Quiere 1: ¿le ofrece el pack?", [L, "los olivos", "quiero 1"],
+      "T3: CORRECTO tomar la lámpara y mencionar UNA vez que el pack x2 sale a S/ 74.50 cada una; sin insistir. INCORRECTO elegir por el cliente o insistir."),
+    lp("tres-unidades", "Quiere 3", [L, "la molina", "quiero 3"],
+      "T3: CORRECTO calcular bien (pack x2 S/ 149 + 1 a S/ 79 = S/ 228, o lo que digan los precios) sin inventar descuentos. INCORRECTO un total equivocado."),
+  ],
+};
+
 export const BATERIAS: Record<string, Bateria> = {
   [BATERIA_RECEPCION.id]: BATERIA_RECEPCION, [BATERIA_RECEPCION_2.id]: BATERIA_RECEPCION_2,
   [BATERIA_CALISTENIA.id]: BATERIA_CALISTENIA,
-  [BATERIA_DIGITAL.id]: BATERIA_DIGITAL, [BATERIA_ECOGUARD.id]: BATERIA_ECOGUARD, [BATERIA_ADAPTADOR.id]: BATERIA_ADAPTADOR };
+  [BATERIA_DIGITAL.id]: BATERIA_DIGITAL, [BATERIA_ECOGUARD.id]: BATERIA_ECOGUARD, [BATERIA_ADAPTADOR.id]: BATERIA_ADAPTADOR,
+  [BATERIA_LAMPARA.id]: BATERIA_LAMPARA };

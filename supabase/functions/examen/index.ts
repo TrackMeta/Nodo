@@ -119,7 +119,9 @@ const JUICIO_SCHEMA = {
         type: "object", additionalProperties: false,
         properties: {
           turno: { type: "integer" },
-          tipo: { type: "string", enum: ["no_contesto", "cortada", "invento", "dato_erroneo", "supuso_zona", "fuera_de_orden", "repite", "robotico", "otro"] },
+          tipo: { type: "string", enum: ["no_contesto", "cortada", "invento", "dato_erroneo", "supuso_zona", "fuera_de_orden", "repite", "robotico", "otro",
+            // (3-dic) las del juez «vendedor» (bateria.juez), ver SISTEMA_JUEZ_VENDEDOR
+            "no_entendio", "promesa_falsa", "dijo_no_se", "no_vende"] },
           grave: { type: "boolean" },
           cita: { type: "string" },
           explicacion: { type: "string" },
@@ -186,6 +188,31 @@ Responde SOLO el JSON. En «analisis» contesta, en una línea cada una, estas p
 Después «fallas», solo con lo que el análisis encontró. Para cada falla: el número del turno indicado, el tipo, si es
 grave, una cita corta (máx. 15 palabras) del texto del bot y una explicación de máx. 25 palabras. «resumen»: una frase.`;
 
+// ⚖️ (3-dic-2026) Juez del NUEVO BOT VENDEDOR (doc «Nuevo bot vendedor de Nodo»). Igual que SISTEMA_JUEZ, más lo que
+// pidió Rodrigo: un buen vendedor nunca dice «no sé» (da desconfianza) y lo que más pesa es que VENDA. Cuatro fallas
+// nuevas: no_entendio, promesa_falsa, dijo_no_se, no_vende. Solo para baterías con `juez: "vendedor"`: así las notas de
+// las baterías viejas siguen siendo comparables.
+const NO_ES_FALLA_VIEJO = "NO es falla —y no la marques—\n  si el bot responde con lo que dice la ficha aunque sea poco preciso («cubre un área moderada»), o si dice con\n  honestidad que no tiene ese dato («ese dato no lo tengo aquí»): eso ES contestar.";
+const SISTEMA_JUEZ_VENDEDOR = SISTEMA_JUEZ
+  .replace(NO_ES_FALLA_VIEJO, "NO es falla si el bot responde con lo que dice la ficha aunque sea poco preciso.\n  Decir «no sé» o «no tengo ese dato» NO es contestar: es la falla dijo_no_se.")
+  .replace("· otro (leve): cualquier otro defecto que un cliente notaría.", [
+    "· no_entendio (GRAVE): interpretó mal lo que el cliente dijo y siguió sobre ese error (ej.: «envíos por Shalom» tomado",
+    "  como si Shalom fuera su ciudad; una corrección del cliente que no tomó).",
+    "· promesa_falsa (GRAVE): anuncia algo que NO aparece en ese mismo turno («abajo te dejo las sedes», «te paso el video»,",
+    "  «aquí están las opciones» sin que estén), o promete confirmar algo que nadie va a confirmar.",
+    "· dijo_no_se (GRAVE): dice «no sé», «no tengo esa información», «ese dato no lo tengo» o similar. Un buen vendedor no",
+    "  lo dice: si le falta un dato, responde con seguridad desde lo que sí sabe y sigue vendiendo (sin inventar cifras).",
+    "· no_vende (GRAVE si el cliente ya mostró interés o está listo; leve si no): el turno se queda en informar cuando podía",
+    "  avanzar: no destaca un beneficio cuando el cliente duda, no propone el siguiente paso, no ayuda a decidir, contesta",
+    "  seco o con miedo de vender. Respetar un «lo voy a pensar» o no presionar NO es esta falla.",
+    "· otro (leve): cualquier otro defecto que un cliente notaría.",
+  ].join("\n"))
+  .replace("6) ¿Repite algo que el bot ya dijo en turnos anteriores, o lo mismo dos veces en este turno?", [
+    "6) ¿Repite algo que el bot ya dijo en turnos anteriores, o lo mismo dos veces en este turno?",
+    "7) ¿Entendió bien lo que quiso decir el cliente? ¿Anuncia algo que no aparece? ¿Dice «no sé» o similar?",
+    "8) Como vendedor: ¿este turno ayuda a vender (beneficio, siguiente paso, ayuda a decidir) o se queda corto?",
+  ].join("\n"));
+
 function transcriptTexto(tr: Array<{ c: string; b: string[] }>): string {
   const corto = (s: string) => {
     // las listas de sedes largas se resumen (el juez no necesita las 12 oficinas)
@@ -215,7 +242,7 @@ async function juzgar(examen: any, conv: ConvExamen, tr: Array<{ c: string; b: s
   // Sin la lista de distritos de Lima (son decenas): tapaba el envío, el adelanto y los plazos, que es lo que importa.
   const { zonas: _zonas, ...entSinZonas } = ent ?? {};
   const encabezado =
-    `## FICHA DEL PRODUCTO «${(prod as any)?.nombre ?? conv.producto ?? bat.producto}»\n${txt(cfg.contexto_producto).slice(0, 6000)}\n\n` +
+    `## FICHA DEL PRODUCTO «${(prod as any)?.nombre ?? conv.producto ?? bat.producto}»\n${[cfg.contexto_producto ? txt(cfg.contexto_producto) : "", cfg?.ia?.detalle ? txt(cfg.ia.detalle) : ""].filter(Boolean).join("\n").slice(0, 6000)}\n\n` +
     `## PREGUNTAS FRECUENTES\n${txt(cfg.faq).slice(0, 3000)}\n\n` +
     `## LÍMITES (lo que NO se promete)\n${txt(cfg?.ia?.limites).slice(0, 1500)}\n\n` +
     `## REGLAS DEL NEGOCIO\n${bat.reglas ?? ("Lima (Lima Metropolitana y Callao): entrega a domicilio, contraentrega (paga al recibir). Provincia: por agencia Shalom, con un " +
@@ -232,7 +259,7 @@ async function juzgar(examen: any, conv: ConvExamen, tr: Array<{ c: string; b: s
     const contenido = encabezado +
       `## CONVERSACIÓN HASTA ESTE TURNO (contexto)\n${transcriptTexto(tr.slice(0, i))}\n\n` +
       `## TURNO A EVALUAR: TURNO ${i + 1}\n${transcriptTexto([tr[i]]).replace("── TURNO 1", `── TURNO ${i + 1}`)}`;
-    const j = await llamarJuez(juez, ai, examen.channel_id, contenido);
+    const j = await llamarJuez(juez, ai, examen.channel_id, contenido, bat.juez === "vendedor" ? SISTEMA_JUEZ_VENDEDOR : SISTEMA_JUEZ);
     return (Array.isArray(j?.fallas) ? j.fallas : []).map((f: any) => ({ ...f, turno: i + 1, _analisis: undefined }))
       .concat([{ _analisis: String(j?.analisis ?? ""), turno: i + 1 }]);
   }));
@@ -243,7 +270,7 @@ async function juzgar(examen: any, conv: ConvExamen, tr: Array<{ c: string; b: s
   return { juicio, graves: fallas.filter((f: any) => f?.grave).length, leves: fallas.filter((f: any) => !f?.grave).length };
 }
 
-async function llamarJuez(juez: string, ai: any, channelId: string, contenido: string): Promise<any> {
+async function llamarJuez(juez: string, ai: any, channelId: string, contenido: string, sistema: string = SISTEMA_JUEZ): Promise<any> {
   let raw: string;
   if (/^gpt-5/.test(juez)) {
     // Los gpt-5 RAZONAN antes de contestar: tardan más que el tope de 28 s de runAI. Se llaman directo, con 110 s.
@@ -255,7 +282,7 @@ async function llamarJuez(juez: string, ai: any, channelId: string, contenido: s
         headers: { Authorization: `Bearer ${ai.api_key}`, "content-type": "application/json" },
         body: JSON.stringify({
           model: juez, reasoning_effort: "medium", max_completion_tokens: 12000,
-          messages: [{ role: "system", content: SISTEMA_JUEZ }, { role: "user", content: contenido }],
+          messages: [{ role: "system", content: sistema }, { role: "user", content: contenido }],
           response_format: { type: "json_schema", json_schema: { name: "juicio", strict: true, schema: JUICIO_SCHEMA } },
         }),
       });
@@ -272,7 +299,7 @@ async function llamarJuez(juez: string, ai: any, channelId: string, contenido: s
   } else {
     raw = await runAI({
       db, channelId, origen: "examen", provider: ai.provider, apiKey: ai.api_key, model: juez,
-      system: SISTEMA_JUEZ, content: contenido, maxTokens: 1500,
+      system: sistema, content: contenido, maxTokens: 1500,
       jsonSchema: JUICIO_SCHEMA as unknown as Record<string, unknown>, jsonStrict: true,
     });
   }
