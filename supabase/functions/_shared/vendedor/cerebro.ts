@@ -7,9 +7,12 @@
 // PIDE con una herramienta y lo ejecuta el motor con datos reales. Antes de enviar, unas guardias revisan solo lo grave
 // («no sé», promesas que no aparecen, precios o números que no salen de las herramientas) y piden reescribir UNA vez.
 //
-// Por ahora lo usa el EXAMEN (examen/index.ts, etiqueta «v3…»), con la ficha en memoria y las acciones simuladas:
-// todavía no responde a clientes reales.
+// Lo usan el EXAMEN (examen/index.ts, etiqueta «v3…», ficha en memoria y acciones simuladas) y, en modo «motor», el
+// nodo IA de la venta física del motor real cuando el bot tiene `channels.vendedor_v3` (engine.ts → runVendedorV3).
+// En modo motor el pedido, su confirmación y el pedido del adelanto los sigue haciendo el FLUJO: crear_pedido solo
+// valida y marca los datos completos.
 // ═════════════════════════════════════════════════════════════════
+import { agenciaExacta } from "../shalom-agencias.ts";
 import { agencias, calcularTotal, coberturaEnvio, type NegocioCtx, type OfertaCtx, type ProductoCtx, resumenEnvios, verProducto } from "./herramientas.ts";
 
 export type Fuente = "cliente" | "supuesto";
@@ -28,6 +31,10 @@ export interface EntradaCerebro {
   mensaje: string;                // lo que acaba de escribir el cliente
   oferta?: OfertaCtx | null;
   pedidoCreado?: boolean;
+  // «motor» = dentro del flujo real (ver arriba). Por defecto «examen».
+  modo?: "examen" | "motor";
+  // Solo en modo motor, con el pedido ya creado: ¿falta pagar el adelanto? (habilita pedir_datos_pago para reenviarlos)
+  esperandoAdelanto?: boolean;
   anotarUso?: (model: string, entrada: number, salida: number, cache: number) => Promise<void>;
 }
 export interface SalidaCerebro { burbujas: string[]; ficha: FichaCliente; acciones: Accion[]; trazas: string[]; pedidoCreado: boolean }
@@ -36,6 +43,7 @@ const CAMPOS = ["zona", "ciudad", "distrito", "sede", "cantidad", "opcion", "nom
 
 // ── Las instrucciones (lo fijo arriba, para que la caché del proveedor lo reuse turno a turno) ──
 function sistema(e: EntradaCerebro): string {
+  const motor = e.modo === "motor";
   const p = verProducto(e.producto, e.neg, e.oferta);
   const sym = (p.moneda ?? "PEN") === "PEN" ? "S/" : String(p.moneda);
   const envios = resumenEnvios(e.neg);
@@ -52,12 +60,17 @@ function sistema(e: EntradaCerebro): string {
     "6. No pidas disculpas: si te equivocaste o asumiste algo, corrígelo con naturalidad («Cierto, no me lo dijiste. ¿De qué ciudad me escribes?») y borra el dato con borrar_dato.",
     "7. Vende: destaca el beneficio que le sirve a ESE cliente, ayuda a decidir y propone el siguiente paso. Si quiere 1, menciona UNA vez que el pack le sale más a cuenta por unidad, sin insistir. Respeta un «lo voy a pensar» dejando un motivo para volver, sin presionar.",
     "8. Nunca elijas por el cliente lo que no dijo (cantidad, sede, opción): pregúntale u ofrécele opciones.",
-    "9. La plata la maneja el sistema: precios, totales y adelantos SOLO de las herramientas o de la ficha del producto; nunca escribas números de cuenta, de Yape ni titulares (cuando toque pagar, usa pedir_datos_pago y el sistema manda los datos). Nunca inventes descuentos.",
+    `9. La plata la maneja el sistema: precios, totales y adelantos SOLO de las herramientas o de la ficha del producto; nunca escribas números de cuenta, de Yape ni titulares ${motor ? "(los datos para el adelanto los manda el sistema solo, apenas se crea el pedido)" : "(cuando toque pagar, usa pedir_datos_pago y el sistema manda los datos)"}. Nunca inventes descuentos.`,
     "10. No afirmes nada del producto que la ficha no diga (cifras, materiales, usos, garantías). Lo de «No prometer» se respeta siempre.",
     "",
     "## Cómo es una venta (guía, no un guion)",
-    "Interés → resolver sus dudas → su ciudad o distrito (cobertura_envio) → en provincia, su sede de Shalom (agencias) → cantidad (calcular_total) → sus datos → resumen y crear_pedido → en provincia, pedir_datos_pago para el adelanto.",
-    "Datos que se piden: en Lima nombre, celular y dirección con referencia; en provincia nombre completo, celular y DNI. Anota con anotar_ficha EN EL MISMO TURNO cada dato que diga (cantidad, sede, nombre, celular, DNI, dirección) y no vuelvas a pedir lo que ya está en la ficha.",
+    motor
+      ? "Interés → resolver sus dudas → su ciudad o distrito (cobertura_envio) → en provincia, su sede de Shalom (agencias) → cantidad (calcular_total) → sus datos → crear_pedido (el sistema le manda solo el resumen y, en provincia, los datos para el adelanto)."
+      : "Interés → resolver sus dudas → su ciudad o distrito (cobertura_envio) → en provincia, su sede de Shalom (agencias) → cantidad (calcular_total) → sus datos → resumen y crear_pedido → en provincia, pedir_datos_pago para el adelanto.",
+    "Datos que se piden: en Lima nombre, celular y dirección con referencia; en provincia nombre completo, celular y DNI. Anota con anotar_ficha EN EL MISMO TURNO cada dato que diga (cantidad, sede, nombre, celular, DNI, dirección) y no vuelvas a pedir lo que ya está en la ficha. Si en tu mensaje dices que algo quedó anotado (la cantidad, la sede), tiene que estar anotado con anotar_ficha en ese mismo turno.",
+    "Cuando llegue la hora de los datos, pídele TODOS los que faltan juntos en un solo mensaje (una lista corta), no de a uno.",
+    "Cuando diga una cantidad, llama a calcular_total ANTES de escribir un total: nunca sumes ni multipliques tú.",
+    "Si pide «más información» en general, cuéntale lo más atractivo del producto en 2 o 3 líneas con otras palabras que la bienvenida (para qué le sirve, cómo se usa) y hazle una pregunta de necesidad. Nunca contestes solo «quedo atento».",
     "cobertura_envio: solo con un lugar que el cliente DIJO; nunca le pases «Lima» u otro lugar que tú supusiste. Si pregunta la demora o el pago sin decir de dónde es, contesta para Lima y para provincia (sección Envíos y pagos) y recién ahí pregúntale.",
     "Sedes de Shalom: sigue lo que diga la herramienta agencias (1 sede: díselo directo; pocas: todas, una línea cada una; muchas: pregúntale su distrito o una referencia y dale las más cercanas). Cuando la herramienta devuelva distritos, nómbrale en una línea los distritos que tienen sede para que elija (sin decir cuántas sedes hay en total). Si pide ver las sedes, llama agencias con todas=true. Nunca una lista gigante. La sede la elige el CLIENTE: no la anotes hasta que escoja una.",
     "El primer mensaje del cliente (el del anuncio, «quiero info…») ya lo contestó la bienvenida: no lo vuelvas a contestar.",
@@ -80,7 +93,7 @@ function sistema(e: EntradaCerebro): string {
 }
 
 // ── Las herramientas que ve la IA ──
-const TOOLS = [
+const TOOLS_BASE = [
   { type: "function", function: { name: "cobertura_envio", description: "Cómo le llega al cliente según su lugar: Lima a domicilio (día real), Lima sin reparto, provincia por Shalom (adelanto, plazo) o si el lugar no se entiende. Pásale el lugar tal como lo dijo el cliente (ciudad o distrito), nunca «Shalom».", parameters: { type: "object", properties: { lugar: { type: "string" } }, required: ["lugar"], additionalProperties: false } } },
   { type: "function", function: { name: "agencias", description: "Las sedes de Shalom de una ciudad, con la regla de cuántas mostrar. Pasa distrito o referencia (avenida, mercado, colegio) si el cliente los dijo, y todas=true solo si pidió verlas todas.", parameters: { type: "object", properties: { ciudad: { type: "string" }, distrito: { type: "string" }, referencia: { type: "string" }, todas: { type: "boolean" } }, required: ["ciudad"], additionalProperties: false } } },
   { type: "function", function: { name: "calcular_total", description: "Total exacto para N unidades con las opciones reales (y adelanto y saldo si es provincia).", parameters: { type: "object", properties: { cantidad: { type: "integer" } }, required: ["cantidad"], additionalProperties: false } } },
@@ -90,7 +103,33 @@ const TOOLS = [
   { type: "function", function: { name: "pedir_datos_pago", description: "El sistema le manda los datos de pago con el monto correcto, justo después de tu mensaje. Solo en provincia con el pedido ya creado (adelanto).", parameters: { type: "object", properties: {}, additionalProperties: false } } },
   { type: "function", function: { name: "pasar_a_humano", description: "Pasa el chat a una persona del equipo (reclamo serio, pide hablar con alguien, algo que no puedes resolver).", parameters: { type: "object", properties: { motivo: { type: "string" } }, required: ["motivo"], additionalProperties: false } } },
 ];
+// En modo motor: crear_pedido no arma el resumen (lo manda el flujo) y los datos de pago solo se reenvían con el pedido
+// ya creado y el adelanto sin pagar (al crearlo los manda el flujo solo).
+function toolsDe(e: EntradaCerebro, pedido: boolean) {
+  if (e.modo !== "motor") return TOOLS_BASE;
+  return TOOLS_BASE.filter((t) => t.function.name !== "pedir_datos_pago" || (pedido && e.esperandoAdelanto)).map((t) =>
+    t.function.name === "crear_pedido"
+      ? { ...t, function: { ...t.function, description: "Cierra la venta cuando ya están todos sus datos y la cantidad: el sistema crea el pedido y le manda el resumen (y en provincia los datos del adelanto) justo después de tu mensaje. Devuelve lo que falta si falta algo." } }
+      : t.function.name === "pedir_datos_pago"
+        ? { ...t, function: { ...t.function, description: "Le reenvía los datos de pago del adelanto (el pedido ya está creado y falta pagarlo). Úsalo solo si los pide de nuevo." } }
+        : t);
+}
 
+// La combinación de calcular_total es UNA opción una sola vez (lo único que el pedido del motor sabe registrar).
+function opcionUnica(t: any): { opcion_id: string; opcion: string } | null {
+  const c = Array.isArray(t?.combinacion) ? t.combinacion : [];
+  return c.length === 1 && Number(c[0]?.veces) === 1 ? { opcion_id: String(c[0].opcion_id), opcion: String(c[0].opcion) } : null;
+}
+// Qué falta para el pedido según la zona (en provincia NO se pide dirección: recoge en la agencia).
+function faltanPara(ficha: FichaCliente): string {
+  const f = (k: string) => ficha[k]?.valor ?? "";
+  const zona = f("zona");
+  const req = zona === "lima" ? ["distrito", "direccion", "nombre", "celular", "cantidad"] : zona === "provincia" ? ["ciudad", "sede", "nombre", "celular", "dni", "cantidad"] : ["zona"];
+  const faltan = req.filter((k) => !f(k));
+  return faltan.length
+    ? `para el pedido falta: ${faltan.join(", ")} (no pidas nada más${zona === "provincia" ? "; en provincia no se pide dirección" : ""})`
+    : "YA ESTÁN TODOS LOS DATOS: si el cliente quiere comprar, llama a crear_pedido ahora (nunca digas «en proceso» sin crearlo y no pidas más datos).";
+}
 const soloDig = (s: string) => String(s ?? "").replace(/\D/g, "");
 function validarDato(campo: string, valor: string): string | null {
   if (campo === "dni" && soloDig(valor).length !== 8) return "El DNI tiene 8 dígitos: pídeselo de nuevo.";
@@ -133,6 +172,9 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       const zona = st.ficha.zona?.valor === "lima" || st.ficha.zona?.valor === "provincia" ? st.ficha.zona.valor as "lima" | "provincia" : undefined;
       const r = calcularTotal(e.producto, Number(args?.cantidad), { zona, adelanto: Number(e.neg.entregas?.adelanto_default) || 0, oferta: e.oferta });
       sumarMontos(r);
+      if (e.modo === "motor" && (r as any).ok && !opcionUnica(r)) {
+        return { ...r, armable: false, nota: "El sistema solo arma pedidos de UNA de las opciones (una sola vez). Esta cantidad mezcla opciones: ofrécele la opción más cercana; si insiste en esa cantidad, pasar_a_humano para que una persona le arme el pedido." };
+      }
       return r;
     }
     case "anotar_ficha": {
@@ -140,12 +182,22 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       for (const [k, v] of Object.entries((args?.datos ?? {}) as Record<string, unknown>)) {
         const campo = String(k).toLowerCase();
         if (!(CAMPOS as readonly string[]).includes(campo)) { errores.push(`«${campo}» no es un campo de la ficha`); continue; }
-        const val = String(v ?? "").trim();
+        let val = String(v ?? "").trim();
         const err = validarDato(campo, val.toLowerCase());
         if (err) { errores.push(err); continue; }
+        // La sede tiene que ser UNA oficina exacta (piloto 4-dic: anotó «Cayma», donde hay 2, eligiendo por el cliente).
+        if (campo === "sede" && val) {
+          const ciudad = String((args?.datos as any)?.ciudad ?? st.ficha.ciudad?.valor ?? "");
+          const ag = ciudad ? agenciaExacta(val, ciudad) : null;
+          if (!ag) { errores.push(`«${val}» no es una sede exacta de Shalom${ciudad ? ` en ${ciudad}` : ""}: llama a agencias (con su distrito o referencia), muéstrale las sedes y que el cliente elija una.`); continue; }
+          val = ag.l;
+        }
         st.ficha[campo] = { valor: campo === "zona" ? val.toLowerCase() : val, fuente: args?.fuente === "supuesto" ? "supuesto" : "cliente" };
       }
-      return { ok: !errores.length, ficha: st.ficha, ...(errores.length ? { errores } : {}) };
+      // Qué falta para el pedido DESPUÉS de anotar (piloto 4-dic: anotó lo último en este mismo turno y, como el aviso de
+      // «ya están todos» solo lo vio al empezar, le pidió una dirección que en provincia no se usa en vez de cerrar).
+      const pedido = st.pedido ? "pedido ya creado" : faltanPara(st.ficha);
+      return { ok: !errores.length, ficha: st.ficha, pedido, ...(errores.length ? { errores } : {}) };
     }
     case "borrar_dato": { delete st.ficha[String(args?.campo ?? "").toLowerCase()]; return { ok: true, ficha: st.ficha }; }
     case "crear_pedido": {
@@ -158,15 +210,23 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       const t = calcularTotal(e.producto, Number(soloDig(f("cantidad"))) || 1, { zona: zona as any, adelanto: Number(e.neg.entregas?.adelanto_default) || 0, oferta: e.oferta });
       sumarMontos(t);
       if (!(t as any).ok) return { ok: false, nota: (t as any).nota };
+      const unica = opcionUnica(t);
+      if (e.modo === "motor" && !unica) return { ok: false, nota: "Esa cantidad mezcla opciones y el sistema no la puede armar sola: ofrécele la opción más cercana o pasar_a_humano." };
       const cob = coberturaEnvio(zona === "lima" ? f("distrito") : f("ciudad"), e.neg) as any;
       st.pedido = true;
       const resumen = { producto: e.producto.nombre, ...t, zona, ...Object.fromEntries(req.map((k) => [k, f(k)])), ...(zona === "lima" ? { entrega: cob?.entrega?.dia ? `${cob.entrega.dia}${cob.entrega.horario ? `, de ${cob.entrega.horario}` : ""}` : "", paga: "al recibir" } : { plazo: cob?.entrega?.plazo ?? "" }) };
-      st.acciones.push({ tipo: "crear_pedido", datos: resumen });
+      st.acciones.push({ tipo: "crear_pedido", datos: { ...resumen, ...(unica ? { opcion_id: unica.opcion_id, opcion: unica.opcion } : {}) } });
+      if (e.modo === "motor") {
+        return { ok: true, resumen, siguiente: zona === "lima"
+          ? "Listo: el sistema le manda AHORA la confirmación con el resumen, el día de entrega y que paga al recibir. No repitas el resumen ni los montos: escribe a lo más una línea corta (o responde si te preguntó algo más)."
+          : "Listo: el sistema le manda AHORA los datos para el adelanto y cómo se paga el saldo. Escribe solo una línea corta confirmando el pedido (producto, total y sede), sin datos de pago y sin preguntas." };
+      }
       return { ok: true, resumen, siguiente: zona === "lima" ? "Confírmale el pedido con su resumen (producto, total, dirección, día de entrega) y que paga al recibir." : "Confírmale el resumen y llama a pedir_datos_pago para el adelanto." };
     }
     case "pedir_datos_pago": {
       if (st.ficha.zona?.valor === "lima") return { ok: false, nota: "En Lima se paga al recibir: no se mandan datos de pago." };
       if (!st.pedido) return { ok: false, nota: "Primero crea el pedido (crear_pedido)." };
+      if (e.modo === "motor" && !e.esperandoAdelanto) return { ok: false, nota: "El adelanto ya está pagado o el pedido no espera pago: no hay datos que mandar." };
       const ad = Number(e.neg.entregas?.adelanto_default) || 0;
       st.montos.add(ad);
       st.acciones.push({ tipo: "pedir_datos_pago", datos: { monto: ad, medios: e.medios } });
@@ -197,7 +257,7 @@ function revisar(texto: string, st: { e: EntradaCerebro; ficha: FichaCliente; mo
     const ns = [m[1], m[2]].filter(Boolean).map(Number);
     if (ns.some((n) => !diasOk.has(n))) { v.push(`Pusiste «${m[0].trim()}», un plazo que no sale de la configuración ni de la ficha. Usa los plazos de la sección Envíos y pagos (o no des un número).`); break; }
   }
-  if (RE_PROMESA.test(texto) && !/📍|\n\s*(\d+[.)]|[-•*])\s+\S/.test(texto) && !st.acciones.some((a) => a.tipo === "pedir_datos_pago")) {
+  if (RE_PROMESA.test(texto) && !/📍|\n\s*(\d+[.)]|[-•*])\s+\S/.test(texto) && !st.acciones.some((a) => a.tipo === "pedir_datos_pago" || (st.e.modo === "motor" && a.tipo === "crear_pedido"))) {
     v.push("Anuncias algo («abajo te dejo…», «te lo confirmo luego») que no está en tu mensaje. Pon el dato en este mismo mensaje o no lo anuncies.");
   }
   // Provincia: el saldo NO se paga en la agencia (regla de Rodrigo: el saldo se paga a NOSOTROS antes de la clave).
@@ -226,12 +286,12 @@ function revisar(texto: string, st: { e: EntradaCerebro; ficha: FichaCliente; mo
 }
 
 // ── Llamada al proveedor ──
-async function llamar(e: EntradaCerebro, messages: any[], conHerramientas: boolean): Promise<any> {
+async function llamar(e: EntradaCerebro, messages: any[], conHerramientas: boolean, pedido = false): Promise<any> {
   const model = e.model || "gpt-4.1-mini";
   const r = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${e.apiKey}`, "content-type": "application/json" },
-    body: JSON.stringify({ model, messages, temperature: 0.6, max_tokens: 700, ...(conHerramientas ? { tools: TOOLS, tool_choice: "auto", parallel_tool_calls: true } : {}) }),
+    body: JSON.stringify({ model, messages, temperature: 0.6, max_tokens: 700, ...(conHerramientas ? { tools: toolsDe(e, pedido), tool_choice: "auto", parallel_tool_calls: true } : {}) }),
   });
   const d = await r.json();
   if (!r.ok) throw new Error(`cerebro ${r.status}: ${JSON.stringify(d?.error ?? d).slice(0, 200)}`);
@@ -248,13 +308,7 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
     : "(vacía)";
   // Qué falta para el pedido: con todo completo, se le dice que lo cree (examen 3-dic: tenía todos los datos de Lima y
   // escribió «tu pedido está en proceso» sin crearlo).
-  const faltanTexto = () => {
-    const f = (k: string) => st.ficha[k]?.valor ?? "";
-    const zona = f("zona");
-    const req = zona === "lima" ? ["distrito", "direccion", "nombre", "celular", "cantidad"] : zona === "provincia" ? ["ciudad", "sede", "nombre", "celular", "dni", "cantidad"] : ["zona"];
-    const faltan = req.filter((k) => !f(k));
-    return faltan.length ? `para el pedido falta: ${faltan.join(", ")}` : "YA ESTÁN TODOS LOS DATOS: si el cliente quiere comprar, llama a crear_pedido ahora y confírmale con el resumen (nunca digas «en proceso» sin crearlo).";
-  };
+  const faltanTexto = () => faltanPara(st.ficha);
   const messages: any[] = [
     { role: "system", content: sistema(e) },
     ...e.historial.slice(-16).map((t) => ({ role: t.rol === "cliente" ? "user" : "assistant", content: t.texto })),
@@ -263,7 +317,7 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
   ];
   let texto = "";
   for (let ronda = 0; ronda < 5; ronda++) {
-    const msg = await llamar(e, messages, true);
+    const msg = await llamar(e, messages, true, st.pedido);
     const calls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
     if (!calls.length) { texto = String(msg.content ?? "").trim(); break; }
     messages.push({ role: "assistant", content: msg.content ?? null, tool_calls: calls });
@@ -279,12 +333,23 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
     const msg = await llamar(e, [...messages, { role: "system", content: "Escribe ya tu mensaje al cliente con lo que tienes." }], false);
     texto = String(msg.content ?? "").trim();
   }
-  const fallas = revisar(texto, st);
-  if (fallas.length) {
+  // Hasta DOS reescrituras. Si el problema es un precio, se le pone delante el cálculo real de la cantidad de la ficha
+  // (piloto 4-dic: «quiero 3» sin calcular_total → S/ 237; la reescritura, sin el cálculo, inventó S/ 227.5).
+  for (let intento = 0; intento < 2; intento++) {
+    const fallas = revisar(texto, st);
+    if (!fallas.length) break;
     trazas.push(`🛡️ reescribir: ${fallas.join(" | ")} — escribió: «${texto.slice(0, 200)}»`);
-    const msg = await llamar(e, [...messages, { role: "assistant", content: texto }, { role: "system", content: "Corrige tu mensaje antes de enviarlo:\n- " + fallas.join("\n- ") + "\nDevuelve solo el mensaje corregido." }], false);
+    let extra = "";
+    const cant = Number(soloDig(st.ficha.cantidad?.valor ?? ""));
+    if (fallas.some((x) => x.includes("calcular_total")) && cant >= 1) {
+      const calc = ejecutar("calcular_total", { cantidad: cant }, st);
+      trazas.push(`🔧 calcular_total({"cantidad":${cant}}) (para corregir) → ${JSON.stringify(calc).slice(0, 300)}`);
+      extra = `\nEl cálculo real para ${cant} (de calcular_total) es: ${JSON.stringify(calc)}. Usa SOLO estos montos y lo que diga su nota.`;
+    }
+    const msg = await llamar(e, [...messages, { role: "assistant", content: texto }, { role: "system", content: "Corrige tu mensaje antes de enviarlo:\n- " + fallas.join("\n- ") + extra + "\nDevuelve solo el mensaje corregido." }], false);
     const nuevo = String(msg.content ?? "").trim();
-    if (nuevo) texto = nuevo;
+    if (!nuevo) break;
+    texto = nuevo;
   }
   const burbujas = texto.split(/\n\s*---\s*\n/).map((s) => s.trim()).filter(Boolean).slice(0, 2);
   return { burbujas, ficha: st.ficha, acciones: st.acciones, trazas, pedidoCreado: st.pedido };

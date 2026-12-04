@@ -5,7 +5,9 @@
 // Respeta el lock por contacto (un solo run activo/esperando).
 // ═══════════════════════════════════════════════════════════════════
 import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { imageBlock, runAI, transcribeAudio, type ContentBlock, type Provider } from "./ai.ts";
+import { anotarUsoIA, imageBlock, runAI, transcribeAudio, type ContentBlock, type Provider } from "./ai.ts";
+import { responderVendedor } from "./vendedor/cerebro.ts";
+import { calcularTotal } from "./vendedor/herramientas.ts";
 import { sendCapiEvent, maybePurchase, maybePurchaseUpsell } from "./capi.ts";
 import { sendTelegram, type TgButton } from "./telegram.ts";
 import { renderAviso, avisoActivo, avisoConFoto, textoDeAviso, escaparHtml, type AvisosConfig } from "./avisos.ts";
@@ -24683,6 +24685,199 @@ async function digitalPagoModo(db: SupabaseClient, run: Run, info: any, prodDelF
   return { manual: efectivo === "manual", digital: tipo !== "fisico" };
 }
 
+// ═══════════════════════════════════════════════════════════════════
+// 🧠 NUEVO BOT VENDEDOR (cerebro con herramientas) dentro del flujo real — doc «Nuevo bot vendedor de Nodo», etapa 3b.
+// Con `channels.vendedor_v3` encendido, el nodo IA de la venta FÍSICA lo contesta vendedor/cerebro.ts en vez del motor
+// de siempre. El cerebro lee la conversación y la ficha, usa sus herramientas y escribe el mensaje entero; acá se
+// guarda lo que anotó en los MISMOS campos del contacto que usa el flujo (zona_entrega, ciudad, sede, telefono…), y
+// cuando cierra la venta se marcan datos_completos/confirmo: el FLUJO crea el pedido, manda la confirmación y pide el
+// adelanto como siempre. Si el cerebro falla, el turno sigue por el motor de siempre (nunca queda mudo).
+// ═══════════════════════════════════════════════════════════════════
+async function vendedorV3Activo(db: SupabaseClient, run: Run): Promise<boolean> {
+  const c = (run as any)._v3;
+  if (c !== undefined) return c;
+  let on = false;
+  try {
+    const { data } = await db.from("channels").select("vendedor_v3, vendedor_v3_prueba").eq("id", run.channel_id).maybeSingle();
+    on = (data as any)?.vendedor_v3 === true;
+    // «Solo en Probar»: el chat de prueba del panel y el simulador; los clientes reales siguen con el de siempre.
+    if (!on && (data as any)?.vendedor_v3_prueba === true) {
+      const { data: c } = await db.from("contacts").select("wa_id, source").eq("id", run.contact_id).maybeSingle();
+      on = (c as any)?.wa_id === "webchat-test" || (c as any)?.source === "sim";
+    }
+  } catch (_) { /* columnas pendientes (0157) → apagado */ }
+  (run as any)._v3 = on;
+  return on;
+}
+
+const _v3SoloDig = (s: unknown) => String(s ?? "").replace(/\D/g, "");
+const _v3Celular = (s: unknown) => { const d = _v3SoloDig(s).replace(/^51(?=9\d{8}$)/, ""); return /^9\d{8}$/.test(d) ? d : ""; };
+
+async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any): Promise<void> {
+  const t0 = Date.now();
+  const prodId = String(ctx._product_id ?? "").trim();
+  if (!prodId) throw new Error("el flujo no tiene producto");
+  const [{ data: prod }, { data: ch }, { data: aiRows }, { data: vers }, { data: msgs }, kws, oferta] = await Promise.all([
+    db.from("products").select("id, nombre, config").eq("id", prodId).maybeSingle(),
+    db.from("channels").select("nombre, negocio, entregas, timezone, moneda, ocr_config").eq("id", run.channel_id).maybeSingle(),
+    db.rpc("get_channel_ai_active", { p_channel_id: run.channel_id, p_provider: "openai" }),
+    db.from("product_versions").select("id, nombre, precio, activo, cantidad").eq("product_id", prodId),
+    db.from("messages").select("direction, type, content, ts").eq("contact_id", run.contact_id).order("ts", { ascending: false }).limit(30),
+    keywordsDelCanal(db, run.channel_id),
+    ofertaActiva(db, run),
+  ]);
+  const ai = Array.isArray(aiRows) ? (aiRows as any[])[0] : aiRows as any;
+  if (!prod) throw new Error("producto no encontrado");
+  if (!ai?.api_key) throw new Error("el bot no tiene una clave de OpenAI");
+  const producto = { id: (prod as any).id, nombre: (prod as any).nombre, config: (prod as any).config, versiones: (vers ?? []) as any[] };
+  const neg = { entregas: (ch as any)?.entregas ?? {}, timezone: (ch as any)?.timezone ?? "America/Lima", moneda: (ch as any)?.moneda ?? "PEN" };
+  const medios = ((((ch as any)?.ocr_config?.metodos ?? []) as any[]).map((m) => String(m?.app ?? "").trim()).filter(Boolean));
+
+  // ── La conversación: lo de antes (hasta la última respuesta del bot) y lo que acaba de escribir ──
+  // Regla de Rodrigo: la palabra clave / el texto del anuncio no se responde → se descuenta de los mensajes del cliente.
+  const filas = ((msgs ?? []) as any[]).slice().reverse();
+  const textoDe = (m: any) => String(m?.content?.text ?? m?.content?.caption ?? "").trim()
+    || (m?.direction === "in" ? `[mandó ${m?.type === "image" ? "una imagen" : m?.type === "audio" ? "un audio" : m?.type === "location" ? "su ubicación" : "un archivo"}]` : `[${m?.type ?? "archivo"}]`);
+  const limpiaCliente = (t: string) => {
+    if (esPrellenadoDeAnuncio(t)) return "";
+    return kws.slice().sort((a, b) => b.length - a.length).reduce((acc, k) => sinLaPalabraClave(acc, k), t).trim();
+  };
+  let ultOut = -1;
+  for (let i = filas.length - 1; i >= 0; i--) if (filas[i]?.direction === "out") { ultOut = i; break; }
+  const historial: { rol: "cliente" | "bot"; texto: string }[] = [];
+  for (const m of filas.slice(0, ultOut + 1)) {
+    if (m?.direction === "out") historial.push({ rol: "bot", texto: textoDe(m) });
+    else { const t = limpiaCliente(textoDe(m)); if (t) historial.push({ rol: "cliente", texto: t }); }
+  }
+  const delTurno = filas.slice(ultOut + 1).filter((m) => m?.direction === "in").map((m) => limpiaCliente(textoDe(m))).filter(Boolean);
+  const mensaje = String(ctx.last_input ?? "").trim() ? limpiaCliente(String(ctx.last_input)) || delTurno.join("\n") : delTurno.join("\n");
+  if (!mensaje) throw new Error("no hay mensaje del cliente que contestar");
+
+  // ── La ficha del cliente, desde los campos de siempre ──
+  const zonaCtx = String(ctx.zona_entrega ?? "").trim();
+  const ini: Record<string, { valor: string; fuente: "cliente" | "supuesto" }> = {};
+  const pon = (k: string, v: unknown, fuente: "cliente" | "supuesto" = "cliente") => { const s = String(v ?? "").trim(); if (s) ini[k] = { valor: s, fuente }; };
+  if (zonaCtx === "lima" || zonaCtx === "provincia") pon("zona", zonaCtx);
+  if (zonaCtx === "lima" && ctx.zona_distrito_incierto !== "si") pon("distrito", ctx.zona_nombre);
+  if (zonaCtx === "provincia") { pon("ciudad", ctx.ciudad); pon("sede", run.vars?.sede ?? ctx.sede); }
+  pon("nombre", ctx.nombre_completo);
+  // El número de WhatsApp sirve para el courier, pero que lo confirme (puede preferir otro).
+  const cel = _v3Celular(ctx.telefono);
+  if (cel) pon("celular", cel, String(ctx.telefono ?? "").trim() === String((ctx as any).wa_id ?? "").trim() ? "supuesto" : "cliente");
+  if (_v3SoloDig(ctx.dni).length === 8) pon("dni", _v3SoloDig(ctx.dni));
+  pon("direccion", ctx.direccion); pon("referencia", ctx.referencia);
+  if (String(ctx.opcion_id ?? run.vars?.opcion_id ?? "").trim() && Number(ctx.cantidad) >= 1) pon("cantidad", String(ctx.cantidad));
+  pon("para_que", (run.vars as any)?._v3_para_que);
+
+  const pedidoCreado = String(ctx.pedido_creado ?? "") === "si";
+  const r = await responderVendedor({
+    apiKey: ai.api_key, model: "gpt-4.1-mini", modo: "motor",
+    negocio: { nombre: String((ch as any)?.nombre ?? ""), texto: String((ch as any)?.negocio ?? "") },
+    producto, neg, medios, ficha: ini, historial, mensaje, oferta, pedidoCreado,
+    esperandoAdelanto: pedidoCreado && String(ctx.pedido_estado ?? "") === "esperando_adelanto",
+    anotarUso: (m, entrada, salida, cache) => anotarUsoIA(db, run.channel_id, ai.provider ?? "openai", m, "vender", entrada, salida, cache),
+  });
+
+  // ── Lo que anotó → a los campos del contacto (los que lee el flujo y el pedido) ──
+  const f = r.ficha;
+  const nuevo = (k: string) => String(f[k]?.valor ?? "");
+  const cambio = (k: string) => nuevo(k) !== String(ini[k]?.valor ?? "");
+  const set = (k: string, v: string) => setField(db, run.channel_id, run.contact_id, k, v);
+  const cambios: string[] = [];
+  if (cambio("zona") || cambio("distrito") || cambio("ciudad")) {
+    const zona = nuevo("zona");
+    if (zona === "lima" && nuevo("distrito")) {
+      const z = matchZona((Array.isArray(neg.entregas?.zonas) ? neg.entregas.zonas : []) as Zona[], nuevo("distrito"));
+      const cfgE = { entregas: neg.entregas, timezone: neg.timezone };
+      const h = z ? entregaHoy(cfgE, z) : { hoy: false, motivo: "" };
+      await set("zona_entrega", "lima"); await set("zona_nombre", z?.nombre ?? nuevo("distrito")); await set("ciudad", z?.nombre ?? nuevo("distrito"));
+      await set("zona_distrito_incierto", ""); await set("zona_ambigua", "");
+      await set("entrega_hoy", h.hoy ? "si" : "no"); await set("entrega_motivo", String(h.motivo ?? ""));
+      await set("entrega_cuando", h.hoy ? "hoy" : proximaEntrega(cfgE, neg.timezone));
+      (run.vars as any)._entrega_calc_at = new Date().toISOString();
+      delete (run.vars as any).sede; await set("sede", "");
+      cambios.push(`Lima, ${z?.nombre ?? nuevo("distrito")}`);
+    } else if (zona === "lima") {
+      await set("zona_entrega", "lima"); await set("zona_nombre", "Lima"); await set("zona_distrito_incierto", "si"); await set("entrega_hoy", "");
+      cambios.push("Lima (sin distrito)");
+    } else if (zona === "provincia") {
+      await set("zona_entrega", "provincia"); await set("ciudad", nuevo("ciudad")); await set("zona_nombre", "");
+      await set("zona_distrito_incierto", ""); await set("entrega_hoy", "no"); await set("entrega_motivo", "envío por agencia");
+      cambios.push(`provincia, ${nuevo("ciudad")}`);
+    } else if (!zona && ini.zona) {
+      await set("zona_entrega", ""); await set("zona_nombre", ""); await set("ciudad", "");
+      cambios.push("zona borrada");
+    }
+  }
+  if (cambio("sede")) {
+    if (nuevo("sede")) {
+      const ag = agenciaExacta(nuevo("sede"), nuevo("ciudad") || String(ctx.ciudad ?? ""))
+        ?? agenciasParaOfrecer(nuevo("ciudad") || String(ctx.ciudad ?? "")).find((a) => limpiaZona(a.l) === limpiaZona(nuevo("sede"))) ?? null;
+      if (ag) { await sellarSede(db, run, ctx, ag, "🏪 Sede elegida", `${ag.l} (${ag.t}) — la eligió el cliente (cerebro v3)`, { forzar: true }); cambios.push(`sede ${ag.l}`); }
+      else {
+        await set("sede", nuevo("sede")); (run.vars as any).sede = nuevo("sede");
+        await logEvent(db, run.channel_id, run.contact_id, "nota", "🏪 Sede sin ubicar en el padrón", `«${nuevo("sede")}»: se guardó tal cual, revísala antes de despachar`).catch(() => {});
+        cambios.push(`sede «${nuevo("sede")}» (sin ubicar)`);
+      }
+    } else { await set("sede", ""); delete (run.vars as any).sede; }
+  }
+  for (const [k, campo] of [["nombre", "nombre_completo"], ["celular", "telefono"], ["dni", "dni"], ["direccion", "direccion"], ["referencia", "referencia"]] as const) {
+    if (cambio(k)) { await set(campo, nuevo(k)); cambios.push(`${campo}: ${nuevo(k) || "(borrado)"}`); }
+  }
+  if (cambio("para_que")) (run.vars as any)._v3_para_que = nuevo("para_que");
+  // Cantidad → la versión que la cumple (UNA versión: lo que sabe registrar el pedido).
+  const opcionDeCant = (n: number) => {
+    const t: any = calcularTotal(producto as any, n, { oferta });
+    const c = Array.isArray(t?.combinacion) ? t.combinacion : [];
+    return t?.ok && c.length === 1 && Number(c[0].veces) === 1 ? (producto.versiones as any[]).find((v) => v.id === c[0].opcion_id) ?? null : null;
+  };
+  const accPedido = r.acciones.find((a) => a.tipo === "crear_pedido");
+  const nCant = Number(_v3SoloDig(nuevo("cantidad")));
+  if ((cambio("cantidad") || accPedido) && nCant >= 1) {
+    const op = (accPedido?.datos as any)?.opcion_id ? (producto.versiones as any[]).find((v) => v.id === (accPedido!.datos as any).opcion_id) : opcionDeCant(nCant);
+    if (op && op.id !== String(ctx.opcion_id ?? run.vars?.opcion_id ?? "")) {
+      run.vars.opcion_id = op.id; ctx.opcion_id = op.id;
+      await set("opcion_id", op.id); await set("opcion_elegida", op.nombre);
+      delete (run.vars as any)._cant_pres;
+      cambios.push(`opción ${op.nombre}`);
+    }
+  }
+  // Cerró la venta: el flujo crea el pedido (Lima: confirmación; provincia: adelanto).
+  if (accPedido && !pedidoCreado) { await set("datos_completos", "si"); await set("confirmo", "si"); cambios.push("datos completos → el flujo crea el pedido"); }
+  else if (!pedidoCreado && String(ctx.datos_completos ?? "") === "si") await set("datos_completos", "no");
+
+  // ── Enviar ──
+  // ⏭️ Si escribió algo más mientras se pensaba la respuesta, esta ya quedó vieja: el turno siguiente lo contesta todo.
+  let vieja = false;
+  try {
+    const ultIn = filas.filter((m) => m?.direction === "in").pop()?.ts;
+    const { data: u } = await db.from("messages").select("ts").eq("contact_id", run.contact_id).eq("direction", "in").order("ts", { ascending: false }).limit(1).maybeSingle();
+    vieja = !!(ultIn && (u as any)?.ts && Date.parse((u as any).ts) > Date.parse(ultIn));
+  } catch (_) { /* sin dato → se manda */ }
+  const handoff = r.acciones.find((a) => a.tipo === "pasar_a_humano");
+  // En Lima la confirmación del flujo ya trae el resumen y el «¡Listo!»: la línea de la IA sobraría.
+  const callarIA = !!accPedido && !pedidoCreado && nuevo("zona") === "lima" && !handoff;
+  if (!vieja && !callarIA) for (const b of r.burbujas) await deliverMessage(db, run.channel_id, run.contact_id, b);
+  if (!vieja && r.acciones.some((a) => a.tipo === "pedir_datos_pago")) {
+    const dp = String(ctx.datos_pago ?? "").trim();
+    if (dp) {
+      const sym = simboloMoneda(ctx.moneda as string);
+      await deliverMessage(db, run.channel_id, run.contact_id, `${Number(ctx.adelanto) > 0 ? `Para el adelanto de *${sym} ${ctx.adelanto}*:\n\n` : ""}${dp}\n\nMándame la captura y lo verifico enseguida 🙌`);
+    } else {
+      await logEvent(db, run.channel_id, run.contact_id, "error", "💳 Faltan los datos de pago", "El cerebro pidió reenviar los datos de pago y el bot no tiene el campo datos_pago.").catch(() => {});
+    }
+  }
+  const ms = Date.now() - t0;
+  await logEvent(db, run.channel_id, run.contact_id, "nota", `🧠 Cerebro v3 (${(ms / 1000).toFixed(1)} s)${vieja ? " · respuesta vieja, no se mandó" : ""}`,
+    [cambios.length ? `Anotó: ${cambios.join(" · ")}` : "", ...r.trazas].filter(Boolean).join("\n").slice(0, 3500)).catch(() => {});
+  if (handoff && !vieja) {
+    await pasarAHumano(db, run.channel_id, run.contact_id, `🧠 ${String((handoff.datos as any)?.motivo ?? "El bot pidió ayuda")}`, { aviso: true }).catch(() => {});
+    run.estado = "completado";
+    return;
+  }
+  run.current_node_id = (await nextNode(db, run.flow_id, node.id, "exito")) ?? (await nextNode(db, run.flow_id, node.id, "continuar"));
+}
+
 async function runIa(db: SupabaseClient, run: Run, node: Node, ctx: any) {
   const cfg = node.config ?? {};
   const op = cfg.operacion ?? "generar_texto";
@@ -24729,6 +24924,18 @@ async function runIa(db: SupabaseClient, run: Run, node: Node, ctx: any) {
       (await nextNode(db, run.flow_id, node.id, "exito")) ??
       (await nextNode(db, run.flow_id, node.id, "continuar"));
     return; // sin generar ni enviar
+  }
+
+  // 🧠 Nuevo bot vendedor (channels.vendedor_v3): contesta el cerebro con herramientas. Si falla, sigue el de siempre.
+  if (op === "generar_texto" && !esDigital(ctx) && !esMicroapp(ctx) && ctx.last_input_type !== "image" && await vendedorV3Activo(db, run)) {
+    try {
+      await runVendedorV3(db, run, node, ctx);
+      return;
+    } catch (e) {
+      console.error("[vendedorV3]", (e as any)?.message ?? e);
+      await logEvent(db, run.channel_id, run.contact_id, "error", "🧠 El cerebro nuevo falló: contesta el motor de siempre",
+        String((e as any)?.message ?? e).slice(0, 300)).catch(() => {});
+    }
   }
 
   // ¿El cliente está ELIGIENDO una opción de compra? Lee su texto libre (no
