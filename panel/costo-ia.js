@@ -94,7 +94,7 @@ export function numerosPedidoHtml(o, ia) {
     const emp = Number(s.empaque) || 0;
     if (emp > 0) partes.push(["emp", "Empaque", "caja, bolsa, etiqueta", emp, "#A16207", "gift"]);
   }
-  partes.push(["ia", "IA de este chat", ia ? `${ia.llamadas} ${ia.llamadas === 1 ? "llamada" : "llamadas"} a la IA` : "todavía nada", iaLocal == null ? null : iaLocal, "#8B5CF6", "sparkles"]);
+  partes.push(["ia", "IA de este chat", ia ? `${ia.llamadas} ${ia.llamadas === 1 ? "llamada" : "llamadas"} a la IA` : "todavía nada", iaLocal == null ? null : iaLocal, "var(--ia, #a855f7)", "robot"]);   // color e ícono de la IA del panel (4-dic, Rodrigo)
   const costos = partes.reduce((a, p) => a + (p[3] ?? 0), 0);
   const queda = venta - costos;
   const falta = partes.filter((p) => p[3] == null && p[0] !== "ia").map((p) => p[1].toLowerCase());
