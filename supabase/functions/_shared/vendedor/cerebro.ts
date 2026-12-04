@@ -86,6 +86,9 @@ function sistema(e: EntradaCerebro): string {
     "Cuando diga una cantidad, llama a calcular_total ANTES de escribir un total: nunca sumes ni multipliques tú.",
     "Si pide «más información» en general, cuéntale lo más atractivo del producto en 2 o 3 líneas con otras palabras que la bienvenida (para qué le sirve, cómo se usa) y hazle una pregunta de necesidad. Nunca contestes solo «quedo atento».",
     "cobertura_envio: solo con un lugar que el cliente DIJO; nunca le pases «Lima» u otro lugar que tú supusiste. Si pregunta la demora o el pago sin decir de dónde es, contesta para Lima y para provincia (sección Envíos y pagos) y recién ahí pregúntale.",
+    // (4-dic, Rodrigo: «aquí siento que explica mucho, con envío gratis es suficiente»)
+    "Si solo pregunta si hacen envíos (sin preguntar demora ni pago), contesta en UNA línea: sí, a todo el Perú y con envío gratis (si lo es), y pregúntale de dónde es. Nada de Lima vs. provincia, adelanto, saldo ni cómo se paga hasta que sepas su zona o te lo pregunte.",
+    "Cuando ya sabes su ciudad de provincia, muéstrale de una vez sus sedes (o las más cercanas) con agencias: no le preguntes «¿quieres que te las muestre?».",
     "Sedes de Shalom: sigue lo que diga la herramienta agencias (1 sede: díselo directo; pocas: todas, una línea cada una; muchas: pregúntale su distrito o una referencia y dale las más cercanas). Cuando la herramienta devuelva distritos, nómbrale en una línea los distritos que tienen sede para que elija (sin decir cuántas sedes hay en total). Si pide ver las sedes, llama agencias con todas=true. Nunca una lista gigante. La sede la elige el CLIENTE: no la anotes hasta que escoja una.",
     // (4-dic, Rodrigo: «¿manda ese recuadro para elegir la sede como botones?») Con este formato el motor convierte las
     // líneas en la LISTA de WhatsApp («Ver agencias» / «Ver distritos»), entre 2 y 10.
@@ -99,10 +102,11 @@ function sistema(e: EntradaCerebro): string {
     e.medios.length ? `Medios de pago que acepta el negocio: ${e.medios.join(", ")}.` : "",
     "",
     "## Envíos y pagos de este negocio (dilo tal cual, con tus palabras)",
+    `Esto es para cuando pregunte la demora o el pago, o cuando ya sepas su zona. A un «¿hacen envíos?» suelto basta con: sí, a todo el Perú${(e.neg.entregas?.envio_gratis !== false) ? " y el envío es gratis" : ""}, y le preguntas de dónde es.`,
     envios.lima,
     envios.provincia,
     envios.no_llega_a.length ? `El reparto a domicilio NO llega a: ${envios.no_llega_a.join(", ")} (ahí se ofrece recoger en una agencia Shalom cercana).` : "",
-    "En provincia el cliente NO paga nada en la agencia: el saldo se paga por el chat cuando el pedido ya llegó a la agencia, y recién ahí se le da la clave para recoger.",
+    "En provincia el cliente NO paga nada en la agencia: el saldo se paga cuando el pedido ya llegó a la agencia, antes de recoger, y recién ahí se le da la clave. Nunca digas que el saldo se paga en la agencia o al recoger (no hace falta repetir «por el chat»).",
     e.negocio.texto ? `\n## Sobre el negocio\n${e.negocio.texto.slice(0, 1500)}` : "",
     "",
     "Si quieres mandar dos burbujas separadas, sepáralas con una línea que diga solo ---. Como máximo dos.",
@@ -396,7 +400,7 @@ async function extraerDatos(e: EntradaCerebro, ultimoBot: string): Promise<Recor
       model, temperature: 0, max_tokens: 150,
       response_format: { type: "json_schema", json_schema: { name: "datos", strict: true, schema: ESQUEMA_DATOS } },
       messages: [
-        { role: "system", content: "Lees el ÚLTIMO mensaje de un cliente de una tienda por WhatsApp y sacas SOLO los datos que él da ahí, tal cual. cantidad = cuántas unidades quiere; cantidad_decidida = true solo si la está pidiendo o confirmando («quiero 2», «2 unidades», «sí, 2», «dame 1»), false si solo pregunta precios («¿cuánto son 2?»). Si contesta «sí» a una pregunta del bot que proponía una cantidad, esa es la cantidad (decidida). nombre = su nombre completo; celular y dni si los da; direccion SOLO si es una dirección de calle (avenida, jirón, calle, mz, lote, número), nunca una ciudad o distrito suelto; referencia si la da. Lo que no dice, null. Nunca inventes." },
+        { role: "system", content: "Lees el ÚLTIMO mensaje de un cliente de una tienda por WhatsApp y sacas SOLO los datos que él da ahí, tal cual. cantidad = cuántas unidades quiere; cantidad_decidida = true solo si la está pidiendo o confirmando («quiero 2», «2 unidades», «sí, 2», «dame 1»), false si solo pregunta precios («¿cuánto son 2?»). Si contesta «sí» a una pregunta del bot que proponía una cantidad, esa es la cantidad (decidida). nombre = su nombre completo; celular y dni si los da; direccion SOLO si es una dirección de calle (avenida, jirón, calle, mz, lote, número), nunca una ciudad o distrito suelto; referencia SOLO si da una referencia de su dirección de entrega («cerca del mercado», «frente al colegio»), nunca su ciudad, su distrito ni lo que contesta a una pregunta de «¿de cuál?». Lo que no dice, null. Nunca inventes." },
         { role: "user", content: `Mensaje anterior del bot: «${ultimoBot.slice(0, 600)}»\nMensaje del cliente: «${e.mensaje.slice(0, 600)}»` },
       ],
     }),

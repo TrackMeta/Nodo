@@ -13,7 +13,7 @@
 // ═════════════════════════════════════════════════════════════════
 import {
   type Agencia, agenciasCercanasAlDistrito, agenciasDeCiudad, agenciasDeDistritoEn, agenciaPorReferencia,
-  agenciasParaOfrecer, kmEntre, porCercania,
+  agenciasParaOfrecer, kmEntre, nombreDeVariasProvincias, porCercania,
 } from "../shalom-agencias.ts";
 import { provinciasDeDistrito } from "../distritos-peru.ts";
 import { puntoDeDistrito } from "../distritos-geo.ts";
@@ -70,7 +70,7 @@ const ES_AGENCIA = /\b(shalom|olva|marvisur|agencia|agencias|courier|oficina|sed
 export type Cobertura =
   | { tipo: "no_es_lugar"; dicho: string; nota: string }
   | { tipo: "desconocido"; dicho: string; nota: string }
-  | { tipo: "ambiguo"; dicho: string; opciones: { provincia: string; departamento: string }[]; nota: string }
+  | { tipo: "ambiguo"; dicho: string; opciones: ({ provincia: string; departamento: string } | { lugar: string; como_llega: string; usar: string })[]; nota: string }
   | { tipo: "lima_sin_distrito"; dicho: string; entrega: EntregaLima; nota: string }
   | { tipo: "lima"; dicho: string; distrito: string; entrega: EntregaLima; confirmar?: string }
   | { tipo: "lima_sin_reparto"; dicho: string; distrito: string; alternativa: EntregaProvincia & { sedes_cercanas: SedeIA[] }; nota: string }
@@ -120,6 +120,32 @@ export function resumenEnvios(neg: NegocioCtx): { lima: string; provincia: strin
   };
 }
 
+// ── Barrios de Lima y Callao que la gente nombra en vez de su distrito (DATOS, no reglas): el cliente dice «Chucuito»,
+//    no «Callao». Sirven para ubicarlo en su distrito y para notar cuándo el nombre TAMBIÉN es un lugar de provincia
+//    (4-dic, Rodrigo: «existe un Chucuito en el Callao, ¿y si el cliente se refería a ese?»).
+const BARRIOS_LIMA: Record<string, string> = {
+  "chucuito": "CALLAO", "huaycan": "ATE", "salamanca": "ATE", "santa clara": "ATE", "chosica": "LURIGANCHO",
+  "zarate": "SAN JUAN DE LURIGANCHO", "canto grande": "SAN JUAN DE LURIGANCHO", "mangomarca": "SAN JUAN DE LURIGANCHO",
+  "caja de agua": "SAN JUAN DE LURIGANCHO", "collique": "COMAS", "monterrico": "SANTIAGO DE SURCO", "manchay": "PACHACAMAC",
+};
+// ¿El nombre es a la vez un DISTRITO (de la provincia X) y el nombre de OTRA provincia con agencias? «Chucuito» es un
+// distrito de Puno (a 12 km de Puno ciudad) y también la provincia de Juli y Desaguadero (a 115 km). Sin preguntar, el
+// buscador iba por la provincia y lo mandaba a Desaguadero.
+function choqueDistritoProvincia(dicho: string): { provDistrito: string; depDistrito: string; distritosProvincia: string[] } | null {
+  const t = limpiaZona(dicho);
+  let provs: { prov: string; dep: string }[] = [];
+  try { provs = provinciasDeDistrito(dicho); } catch { provs = []; }
+  if (!provs.length) return null;
+  let ags: Agencia[] = [];
+  try { ags = agenciasParaOfrecer(dicho).filter(ofrecible); } catch { ags = []; }
+  const deEsaProvincia = ags.filter((a) => limpiaZona(a.p) === t);
+  if (!deEsaProvincia.length || ags.some((a) => limpiaZona(a.t) === t)) return null;
+  const otra = provs.find((p) => limpiaZona(p.prov) !== t);
+  if (!otra) return null;
+  return { provDistrito: otra.prov, depDistrito: otra.dep, distritosProvincia: [...new Set(deEsaProvincia.map((a) => a.t))] };
+}
+const enTitulo = (s: string) => String(s ?? "").toLowerCase().replace(/(^|\s)\p{L}/gu, (m) => m.toUpperCase());
+
 export function coberturaEnvio(lugar: string, neg: NegocioCtx): Cobertura {
   const dicho = String(lugar ?? "").trim();
   const t = limpiaZona(dicho);
@@ -133,6 +159,36 @@ export function coberturaEnvio(lugar: string, neg: NegocioCtx): Cobertura {
     return { tipo: "lima_sin_distrito", dicho, entrega: entregaLima(neg), nota: "Es Lima: se le lleva a su casa. Falta su distrito para confirmar el día." };
   }
   const zonas = (Array.isArray(neg.entregas?.zonas) ? neg.entregas.zonas : []) as Zona[];
+  // Barrio de Lima/Callao («Chucuito», «Huaycán»…) y, si el nombre también es un lugar de provincia, que elija.
+  const barrio = BARRIOS_LIMA[t];
+  const choque = choqueDistritoProvincia(dicho);
+  let provsFuera: { prov: string; dep: string }[] = [];
+  try { provsFuera = provinciasDeDistrito(dicho).filter((p) => !/^(lima|callao)$/i.test(limpiaZona(p.prov))); } catch { provsFuera = []; }
+  const nom = enTitulo(dicho);
+  if (barrio && (provsFuera.length || choque)) {
+    const zB = matchZona(zonas, barrio);
+    const opciones: { lugar: string; como_llega: string; usar: string }[] = [
+      { lugar: `${nom} del ${barrio === "CALLAO" ? "Callao" : `distrito de ${enTitulo(barrio)} (Lima)`}`, como_llega: zB && zB.cubro !== false ? "a domicilio, paga al recibir" : "por agencia Shalom", usar: enTitulo(barrio) },
+      ...provsFuera.slice(0, 2).map((p) => ({ lugar: `${nom} de ${enTitulo(p.prov)} (${enTitulo(p.dep)})`, como_llega: "por agencia Shalom", usar: enTitulo(p.prov) })),
+      ...(choque
+        ? [{ lugar: `la provincia de ${nom} (${choque.distritosProvincia.map(enTitulo).join(", ")})`, como_llega: "por agencia Shalom", usar: enTitulo(choque.distritosProvincia[0] ?? nom) }] : []),
+    ];
+    return { tipo: "ambiguo", dicho, opciones, nota: `Hay más de un «${nom}». Pregúntale en una línea de cuál es, nombrando las opciones (sin explicar todavía cómo le llega). Cuando elija, llama a cobertura_envio con el «usar» de esa opción.` };
+  }
+  if (barrio) {
+    const zB = matchZona(zonas, barrio);
+    if (zB) return zB.cubro === false ? limaSinReparto(dicho, zB.nombre, neg) : { tipo: "lima", dicho, distrito: zB.nombre, entrega: entregaLima(neg, zB) };
+  }
+  if (choque) {
+    return {
+      tipo: "ambiguo", dicho,
+      opciones: [
+        { lugar: `el distrito de ${nom}, en la provincia de ${enTitulo(choque.provDistrito)} (cerca de ${enTitulo(choque.provDistrito)} ciudad)`, como_llega: "por agencia Shalom", usar: enTitulo(choque.provDistrito) },
+        { lugar: `la provincia de ${nom} (${choque.distritosProvincia.map(enTitulo).join(", ")})`, como_llega: "por agencia Shalom", usar: enTitulo(choque.distritosProvincia[0] ?? nom) },
+      ],
+      nota: `«${nom}» es un distrito y también una provincia, en lugares distintos. Pregúntale en una línea de cuál es. Cuando elija, llama a cobertura_envio con el «usar» de esa opción.`,
+    };
+  }
   const z = matchZona(zonas, dicho);
   if (z) {
     if (z.cubro === false) return limaSinReparto(dicho, z.nombre, neg);
@@ -152,7 +208,8 @@ export function coberturaEnvio(lugar: string, neg: NegocioCtx): Cobertura {
   if (deLima && provs.every((p) => /^(lima|callao)$/i.test(limpiaZona(p.prov)))) return limaSinReparto(dicho, dicho, neg);
   const ags = (() => { try { return agenciasParaOfrecer(dicho); } catch { return [] as Agencia[]; } })();
   const deps = [...new Set(provs.map((p) => limpiaZona(p.dep)))];
-  if (provs.length > 1 && deps.length > 1) {
+  // (solo si hay oficinas en más de un sitio: «Barranca» existe en Lima y en Loreto, pero Shalom solo está en la de Lima)
+  if (provs.length > 1 && deps.length > 1 && nombreDeVariasProvincias(dicho)) {
     return {
       tipo: "ambiguo", dicho, nota: `Hay varios lugares llamados «${dicho}»: pregúntale de qué departamento es.`,
       opciones: provs.slice(0, 5).map((p) => ({ provincia: p.prov, departamento: p.dep })),
@@ -165,7 +222,7 @@ export function coberturaEnvio(lugar: string, neg: NegocioCtx): Cobertura {
   const dep = provs[0]?.dep ?? ags[0]?.d ?? "";
   return {
     tipo: "provincia", dicho, lugar: dicho, provincia: prov, departamento: dep,
-    entrega: entregaProvincia(neg, dicho), agencias_en_su_zona: ags.filter(ofrecible).length,
+    entrega: entregaProvincia(neg, dicho), agencias_en_su_zona: (() => { try { return agencias(dicho).total_en_su_ciudad; } catch { return ags.filter(ofrecible).length; } })(),
   };
 }
 function limaSinReparto(dicho: string, distrito: string, neg: NegocioCtx): Cobertura {
@@ -198,6 +255,29 @@ export function agencias(ciudad: string, opts: { referencia?: string; distrito?:
   // no las 7 del distrito Trujillo; «Cusco» 12, no 2. Es lo que el cliente entiende por su ciudad.
   let suyas: Agencia[] = [];
   try { suyas = agenciasParaOfrecer(c).filter(ofrecible); } catch { suyas = []; }
+  // 📍 El nombre es un DISTRITO sin oficina y lo que calzó fue OTRA cosa: una provincia que se llama igual («Chucuito»
+  // → Desaguadero, 115 km; su distrito está a 12 km de Puno) o una oficina con un nombre parecido («Juli» → Juliaca).
+  // Entonces mandan las más cercanas a SU distrito, con los km (4-dic, Probar de Rodrigo). Nunca se anotan solas.
+  if (suyas.length && !opts.distrito && !opts.referencia) {
+    const tc = limpiaZona(c);
+    let provsD: { prov: string; dep: string }[] = [];
+    try { provsD = provinciasDeDistrito(c); } catch { provsD = []; }
+    const calzaDistrito = suyas.some((a) => limpiaZona(a.t) === tc);
+    const calzaSuProvincia = suyas.some((a) => provsD.some((p) => limpiaZona(p.prov) === limpiaZona(a.p)));
+    if (provsD.length && !calzaDistrito && !calzaSuProvincia) {
+      let cerca: { prov: string; agencias: Agencia[] } | null = null;
+      try { cerca = agenciasCercanasAlDistrito(c); } catch { cerca = null; }
+      const p = (() => { try { return puntoDeDistrito(c, cerca?.prov); } catch { return null; } })();
+      const lista = (cerca?.agencias ?? []).filter(ofrecible).slice(0, SEDES_CERCANAS)
+        .map((a) => sedeIA(a, p && a.y != null && a.x != null ? kmEntre(p.y, p.x, a.y, a.x) : undefined));
+      if (lista.length) {
+        return {
+          modo: "cercanas", ciudad: c, total_en_su_ciudad: 0, sedes: lista,
+          nota: `En el distrito «${c}» no hay agencia Shalom. Estas son las más cercanas (con los km): ofrécelas sin esconder la distancia y que elija.`,
+        };
+      }
+    }
+  }
   // En Lima la «ciudad» son 175 sedes: si nombró su distrito («San Juan de Lurigancho»), las de ESE distrito (15).
   if (suyas.length > 30) {
     let estricto: Agencia[] = [];
