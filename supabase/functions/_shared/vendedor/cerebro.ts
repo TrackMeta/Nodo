@@ -35,11 +35,25 @@ export interface EntradaCerebro {
   modo?: "examen" | "motor";
   // Solo en modo motor, con el pedido ya creado: ¿falta pagar el adelanto? (habilita pedir_datos_pago para reenviarlos)
   esperandoAdelanto?: boolean;
+  // Las perillas del panel (IA → Vendedor IA): emojis por mensaje (0 = ninguno; vacío = lo normal) y negritas.
+  estilo?: { emojiMax?: number | null; negritas?: boolean };
   anotarUso?: (model: string, entrada: number, salida: number, cache: number) => Promise<void>;
 }
 export interface SalidaCerebro { burbujas: string[]; ficha: FichaCliente; acciones: Accion[]; trazas: string[]; pedidoCreado: boolean }
 
 const CAMPOS = ["zona", "ciudad", "distrito", "sede", "cantidad", "opcion", "nombre", "celular", "dni", "direccion", "referencia", "para_que"] as const;
+
+// Emojis y negritas según las perillas del panel. (4-dic, Rodrigo: «¿por qué no manda emojis?» — con «algún emoji» la IA
+// los usaba al mínimo y la reescritura de las guardias se los quitaba.)
+function reglaEstilo(e: EntradaCerebro): string {
+  const mx = e.estilo?.emojiMax;
+  const emo = mx === 0
+    ? "Sin emojis."
+    : Number.isFinite(Number(mx)) && Number(mx) > 0
+      ? `Usa emojis en cada mensaje, hasta ${Number(mx)}, bien puestos (💡🚚📍😊🙌✨).`
+      : "Usa 2 o 3 emojis en cada mensaje, bien puestos (💡🚚📍😊🙌✨), como un vendedor por WhatsApp.";
+  return `${emo} ${e.estilo?.negritas === false ? "Sin negritas." : "Negritas con *asteriscos* para lo importante (precio, producto, sede)."}`;
+}
 
 // ── Las instrucciones (lo fijo arriba, para que la caché del proveedor lo reuse turno a turno) ──
 function sistema(e: EntradaCerebro): string {
@@ -49,7 +63,7 @@ function sistema(e: EntradaCerebro): string {
   const envios = resumenEnvios(e.neg);
   return [
     `Eres el vendedor por WhatsApp de «${e.negocio.nombre}», una tienda peruana. Vendes: ${p.nombre}.`,
-    "Hablas como un buen vendedor peruano: cálido, seguro, cercano, en tuteo («tú», nunca «vos»), con algún emoji y un poco de floreo vendedor. Mensajes cortos de WhatsApp (2 a 4 líneas; una lista solo cuando hace falta). Negritas con *asteriscos*.",
+    `Hablas como un buen vendedor peruano: cálido, seguro, cercano, en tuteo («tú», nunca «vos»), con un poco de floreo vendedor. Mensajes cortos de WhatsApp (2 a 4 líneas; una lista solo cuando hace falta). ${reglaEstilo(e)}`,
     "",
     "## Reglas de oro (no se rompen)",
     "1. UNA sola voz: todo lo que lee el cliente lo escribes tú. Si vas a mostrar sedes, precios o totales, primero pídelos a una herramienta y ponlos en ESTE mensaje. Nunca escribas «abajo te dejo…», «aquí tienes…» o «te paso…» si eso no está en tu mismo mensaje.",
@@ -73,6 +87,9 @@ function sistema(e: EntradaCerebro): string {
     "Si pide «más información» en general, cuéntale lo más atractivo del producto en 2 o 3 líneas con otras palabras que la bienvenida (para qué le sirve, cómo se usa) y hazle una pregunta de necesidad. Nunca contestes solo «quedo atento».",
     "cobertura_envio: solo con un lugar que el cliente DIJO; nunca le pases «Lima» u otro lugar que tú supusiste. Si pregunta la demora o el pago sin decir de dónde es, contesta para Lima y para provincia (sección Envíos y pagos) y recién ahí pregúntale.",
     "Sedes de Shalom: sigue lo que diga la herramienta agencias (1 sede: díselo directo; pocas: todas, una línea cada una; muchas: pregúntale su distrito o una referencia y dale las más cercanas). Cuando la herramienta devuelva distritos, nómbrale en una línea los distritos que tienen sede para que elija (sin decir cuántas sedes hay en total). Si pide ver las sedes, llama agencias con todas=true. Nunca una lista gigante. La sede la elige el CLIENTE: no la anotes hasta que escoja una.",
+    // (4-dic, Rodrigo: «¿manda ese recuadro para elegir la sede como botones?») Con este formato el motor convierte las
+    // líneas en la LISTA de WhatsApp («Ver agencias» / «Ver distritos»), entre 2 y 10.
+    "Formato de las listas para elegir (de 2 a 10): una línea por opción, así y sin números: «📍 *NOMBRE* — dirección o referencia corta» (NOMBRE tal cual lo da la herramienta: el nombre de la sede, o el del distrito si le das a elegir distritos; en distritos no pongas el guion). Arriba, en una línea, lo que tiene que elegir (si son distritos, que diga «distrito»). WhatsApp le muestra un botón para tocar su opción.",
     "El primer mensaje del cliente (el del anuncio, «quiero info…») ya lo contestó la bienvenida: no lo vuelvas a contestar.",
     "",
     `## El producto: ${p.nombre}`,
@@ -103,6 +120,7 @@ const TOOLS_BASE = [
   { type: "function", function: { name: "pedir_datos_pago", description: "El sistema le manda los datos de pago con el monto correcto, justo después de tu mensaje. Solo en provincia con el pedido ya creado (adelanto).", parameters: { type: "object", properties: {}, additionalProperties: false } } },
   { type: "function", function: { name: "pasar_a_humano", description: "Pasa el chat a una persona del equipo (reclamo serio, pide hablar con alguien, algo que no puedes resolver).", parameters: { type: "object", properties: { motivo: { type: "string" } }, required: ["motivo"], additionalProperties: false } } },
 ];
+const NOMBRES_TOOLS = TOOLS_BASE.map((t) => t.function.name);
 // En modo motor: crear_pedido no arma el resumen (lo manda el flujo) y los datos de pago solo se reenvían con el pedido
 // ya creado y el adelanto sin pagar (al crearlo los manda el flujo solo).
 function toolsDe(e: EntradaCerebro, pedido: boolean) {
@@ -139,7 +157,7 @@ function validarDato(campo: string, valor: string): string | null {
 }
 
 // ── Ejecuta una herramienta (con la ficha y las acciones de este turno) ──
-function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: FichaCliente; acciones: Accion[]; montos: Set<number>; pedido: boolean; vistas?: string[] }): unknown {
+function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: FichaCliente; acciones: Accion[]; montos: Set<number>; pedido: boolean; vistas?: string[]; anoto?: boolean; ultimaCiudad?: string }): unknown {
   const { e } = st;
   const sumarMontos = (x: any) => {
     for (const k of ["total", "adelanto", "saldo", "precio_por_unidad", "paga_al_recibir"]) if (Number.isFinite(Number(x?.[k]))) st.montos.add(Number(x[k]));
@@ -162,13 +180,20 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
     case "agencias": {
       const ciudad = String(args?.ciudad ?? st.ficha.ciudad?.valor ?? "");
       // Si consultó las agencias sin pasar por cobertura_envio, la zona igual queda anotada (piloto: Arequipa sin zona).
-      if (!st.ficha.zona && ciudad) {
+      // …y la CIUDAD también, aunque la zona ya estuviera (4-dic: «soy de Huancavelica» → anotó solo «provincia»; sin
+      // ciudad ninguna sede se podía validar y repetía la lista una y otra vez).
+      if (ciudad && (!st.ficha.zona || (st.ficha.zona.valor === "provincia" && !st.ficha.ciudad))) {
         const cob = coberturaEnvio(ciudad, e.neg) as any;
         if (cob?.tipo === "provincia") { st.ficha.zona = { valor: "provincia", fuente: "cliente" }; st.ficha.ciudad = { valor: cob.lugar, fuente: "cliente" }; }
       }
+      if (ciudad) st.ultimaCiudad = ciudad;
       const ra: any = agencias(ciudad, { distrito: args?.distrito, referencia: args?.referencia, todas: !!args?.todas });
       // Lo que vio de verdad este turno: la guardia de direcciones lo acepta.
       for (const x of (ra?.sedes ?? [])) st.vistas?.push(normDir(`${x?.nombre ?? ""} ${x?.direccion ?? ""} ${x?.referencia ?? ""}`));
+      // Cómo mostrarlas para que salga la LISTA de WhatsApp (4-dic: los distritos salían con guiones y sin lista).
+      const nS = Array.isArray(ra?.sedes) ? ra.sedes.length : 0, nD = Array.isArray(ra?.distritos) ? ra.distritos.length : 0;
+      if (nS >= 2 && nS <= 10) ra.como_mostrar = "Una línea por sede, sin números: «📍 *NOMBRE* — dirección o referencia corta» (NOMBRE tal cual), y arriba una línea para que elija.";
+      else if (!nS && nD >= 2 && nD <= 10) ra.como_mostrar = "Una línea por distrito, sin números ni guion: «📍 *DISTRITO*», y arriba una línea que diga que elija su distrito.";
       return ra;
     }
     case "calcular_total": {
@@ -190,7 +215,7 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
         if (err) { errores.push(err); continue; }
         // La sede tiene que ser UNA oficina exacta (piloto 4-dic: anotó «Cayma», donde hay 2, eligiendo por el cliente).
         if (campo === "sede" && val) {
-          const ciudad = String((args?.datos as any)?.ciudad ?? st.ficha.ciudad?.valor ?? "");
+          const ciudad = String((args?.datos as any)?.ciudad || st.ficha.ciudad?.valor || st.ultimaCiudad || "");
           const ag = ciudad ? (sedeDeLaLista(val, ciudad) ?? agenciaExacta(val, ciudad)) : null;
           if (!ag) {
             let nombres: string[] = [];
@@ -203,6 +228,9 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
           val = ag.l;
         }
         st.ficha[campo] = { valor: campo === "zona" ? val.toLowerCase() : val, fuente: args?.fuente === "supuesto" ? "supuesto" : "cliente" };
+        st.anoto = true;
+        // La sede validada trae su ciudad: si faltaba, queda anotada.
+        if (campo === "sede" && !st.ficha.ciudad && st.ultimaCiudad) st.ficha.ciudad = { valor: st.ultimaCiudad, fuente: "cliente" };
       }
       // Qué falta para el pedido DESPUÉS de anotar (piloto 4-dic: anotó lo último en este mismo turno y, como el aviso de
       // «ya están todos» solo lo vio al empezar, le pidió una dirección que en provincia no se usa en vez de cerrar).
@@ -261,8 +289,16 @@ function normDir(s: string): string {
     .replace(/\bavenida\b|\bavda\b/g, "av").replace(/\bjiron\b/g, "jr").replace(/\bprolongacion\b/g, "prol")
     .replace(/\b(n|nro|no|numero)\b/g, " ").replace(/\s+/g, " ").trim();
 }
-function revisar(texto: string, st: { e: EntradaCerebro; ficha: FichaCliente; montos: Set<number>; acciones: Accion[]; vistas?: string[] }): string[] {
+function revisar(texto: string, st: { e: EntradaCerebro; ficha: FichaCliente; montos: Set<number>; acciones: Accion[]; vistas?: string[]; anoto?: boolean }): string[] {
   const v: string[] = [];
+  // «Ya anoté la sede» sin haber anotado nada (4-dic, Cusco: dijo «ya anoté AV PACHACUTEC» sin llamar a anotar_ficha →
+  // la sede no quedó y la foto de la sede no salió).
+  if (!st.anoto && /(?<![\p{L}])(anot[eé]|anotad[oa]s?|lo apunt[eé]|qued[oó] registrad)(?![\p{L}])/iu.test(texto)) {
+    v.push("Dices que anotaste un dato pero no lo guardaste: llama a anotar_ficha con ese dato (o no digas que lo anotaste).");
+  }
+  if (NOMBRES_TOOLS.some((n) => texto.includes(n))) {
+    v.push("Escribiste el nombre de una herramienta dentro del mensaje. Las herramientas se LLAMAN, no se escriben: llámala de verdad y deja en el mensaje solo lo que lee el cliente.");
+  }
   // Direcciones: toda calle con número tiene que ser de una sede REAL (de su ciudad o de lo que devolvió agencias) o la
   // del propio cliente. (4-dic, Probar de Rodrigo: a «sí, pásame las sedes» escribió «Av. Mariscal Cáceres 123» y
   // «Jr. Bolívar 456» sin llamar a agencias: inventadas.)
@@ -273,8 +309,10 @@ function revisar(texto: string, st: { e: EntradaCerebro; ficha: FichaCliente; mo
       try { for (const a of agenciasParaOfrecer(lugar)) conocidas.push(normDir(`${a.l} ${a.dir ?? ""} ${a.ref ?? ""}`)); } catch { /* sin padrón */ }
     }
     for (const m of texto.matchAll(RE_CALLE)) {
-      const d = normDir(m[0]);
-      if (d.length >= 6 && !conocidas.some((k) => k.includes(d))) {
+      // Palabra por palabra (no como frase seguida): «*HUANCAVELICA JR. OROPEZA (POR DEFINIR)* — Av. Andrés…» se leía
+      // «jr oropeza av andres…» y no calzaba con «…oropeza por definir av andres…» (falso positivo, 4-dic).
+      const pal = normDir(m[0]).split(" ").filter((w) => w.length >= 3 || /\d/.test(w));
+      if (pal.length >= 2 && !conocidas.some((k) => { const ks = new Set(k.split(" ")); return pal.every((w) => ks.has(w)); })) {
         v.push(`Escribiste «${m[0].trim()}», una dirección que no es de ninguna sede real. Las sedes salen SOLO de la herramienta agencias: usa las que te devuelva (nombre y dirección tal cual).`);
         break;
       }
@@ -334,7 +372,7 @@ async function llamar(e: EntradaCerebro, messages: any[], conHerramientas: boole
 }
 
 export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebro> {
-  const st = { e, ficha: { ...e.ficha } as FichaCliente, acciones: [] as Accion[], montos: new Set<number>(), pedido: !!e.pedidoCreado, vistas: [] as string[] };
+  const st = { e, ficha: { ...e.ficha } as FichaCliente, acciones: [] as Accion[], montos: new Set<number>(), pedido: !!e.pedidoCreado, vistas: [] as string[], anoto: false, ultimaCiudad: "" };
   const trazas: string[] = [];
   const fichaTexto = () => Object.keys(st.ficha).length
     ? Object.entries(st.ficha).map(([k, v]) => `${k}: ${v.valor}${v.fuente === "supuesto" ? " (supuesto, confírmalo)" : ""}`).join(" · ")
@@ -348,26 +386,44 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
     { role: "system", content: `Ficha del cliente ahora: ${fichaTexto()}${st.pedido ? " · PEDIDO YA CREADO" : ` · ${faltanTexto()}`}` },
     { role: "user", content: e.mensaje },
   ];
-  let texto = "";
-  for (let ronda = 0; ronda < 5; ronda++) {
-    const msg = await llamar(e, messages, true, st.pedido);
-    const calls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
-    if (!calls.length) { texto = String(msg.content ?? "").trim(); break; }
-    messages.push({ role: "assistant", content: msg.content ?? null, tool_calls: calls });
-    for (const c of calls) {
-      let args: any = {};
-      try { args = JSON.parse(c.function?.arguments || "{}"); } catch { args = {}; }
-      const res = ejecutar(c.function?.name, args, st);
-      trazas.push(`🔧 ${c.function?.name}(${JSON.stringify(args)}) → ${JSON.stringify(res).slice(0, 300)}`);
-      messages.push({ role: "tool", tool_call_id: c.id, content: JSON.stringify(res) });
+  // La conversación con herramientas: la usan la respuesta y también las correcciones (4-dic: corrigiendo SIN
+  // herramientas, la IA inventó «Jr. Oropesa 344» y dijo «ya anoté la sede» sin poder anotarla).
+  const conHerramientas = async (msgs: any[], rondas: number): Promise<string> => {
+    for (let ronda = 0; ronda < rondas; ronda++) {
+      const msg = await llamar(e, msgs, true, st.pedido);
+      const calls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+      if (!calls.length) return String(msg.content ?? "").trim();
+      msgs.push({ role: "assistant", content: msg.content ?? null, tool_calls: calls });
+      for (const c of calls) {
+        let args: any = {};
+        try { args = JSON.parse(c.function?.arguments || "{}"); } catch { args = {}; }
+        const res = ejecutar(c.function?.name, args, st);
+        trazas.push(`🔧 ${c.function?.name}(${JSON.stringify(args)}) → ${JSON.stringify(res).slice(0, 300)}`);
+        msgs.push({ role: "tool", tool_call_id: c.id, content: JSON.stringify(res) });
+      }
+    }
+    const msg = await llamar(e, [...msgs, { role: "system", content: "Escribe ya tu mensaje al cliente con lo que tienes." }], false);
+    return String(msg.content ?? "").trim();
+  };
+  // 📋 Eligió una sede por su NOMBRE (lo que manda la lista de WhatsApp al tocarla, o lo escribe tal cual): queda anotada
+  // antes de que hable la IA. (4-dic, Cusco: a «AV PACHACUTEC» la IA escribió «anotar_ficha({…})» como TEXTO en vez de
+  // llamarla, y la sede nunca quedó.) Solo con mensajes cortos y con UNA oficina que calce por nombre.
+  {
+    const ciudadS = st.ficha.ciudad?.valor ?? "";
+    const corto = e.mensaje.trim().split(/\s+/).length <= 6;
+    if (st.ficha.zona?.valor === "provincia" && ciudadS && corto && !st.pedido) {
+      const ag = sedeDeLaLista(e.mensaje, ciudadS);
+      if (ag && normDir(ag.l).split(" ").some((w) => w.length >= 4 && normDir(e.mensaje).includes(w)) && st.ficha.sede?.valor !== ag.l) {
+        st.ficha.sede = { valor: ag.l, fuente: "cliente" };
+        st.anoto = true;
+        trazas.push(`📋 sede anotada por su nombre: «${e.mensaje.slice(0, 60)}» → ${ag.l}`);
+        messages.splice(messages.length - 1, 0, { role: "system", content: `En este mensaje el cliente eligió la sede ${ag.l}: ya quedó anotada (no la vuelvas a anotar). ${faltanTexto()}` });
+      }
     }
   }
-  if (!texto) {   // se le acabaron las rondas: que escriba con lo que ya tiene
-    const msg = await llamar(e, [...messages, { role: "system", content: "Escribe ya tu mensaje al cliente con lo que tienes." }], false);
-    texto = String(msg.content ?? "").trim();
-  }
-  // Hasta DOS reescrituras. Si el problema es un precio, se le pone delante el cálculo real de la cantidad de la ficha
-  // (piloto 4-dic: «quiero 3» sin calcular_total → S/ 237; la reescritura, sin el cálculo, inventó S/ 227.5).
+  let texto = await conHerramientas(messages, 5);
+  // Hasta DOS correcciones, con las herramientas a mano. Si el problema es un precio o una sede, se le pone delante el
+  // dato real (piloto 4-dic: «quiero 3» sin calcular_total → S/ 237; corregido a ciegas, S/ 227.5).
   for (let intento = 0; intento < 2; intento++) {
     const fallas = revisar(texto, st);
     if (!fallas.length) break;
@@ -377,20 +433,21 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
     if (fallas.some((x) => x.includes("calcular_total")) && cant >= 1) {
       const calc = ejecutar("calcular_total", { cantidad: cant }, st);
       trazas.push(`🔧 calcular_total({"cantidad":${cant}}) (para corregir) → ${JSON.stringify(calc).slice(0, 300)}`);
-      extra = `\nEl cálculo real para ${cant} (de calcular_total) es: ${JSON.stringify(calc)}. Usa SOLO estos montos y lo que diga su nota.`;
+      extra += `\nEl cálculo real para ${cant} (de calcular_total) es: ${JSON.stringify(calc)}. Usa SOLO estos montos y lo que diga su nota.`;
     }
-    const ciudadF = st.ficha.ciudad?.valor ?? st.ficha.distrito?.valor ?? "";
+    const ciudadF = st.ficha.ciudad?.valor || st.ultimaCiudad || st.ficha.distrito?.valor || "";
     if (fallas.some((x) => x.includes("ninguna sede real")) && ciudadF) {
       const ags = ejecutar("agencias", { ciudad: ciudadF }, st);
       trazas.push(`🔧 agencias({"ciudad":"${ciudadF}"}) (para corregir) → ${JSON.stringify(ags).slice(0, 300)}`);
-      extra += `
-Las sedes reales (de agencias) son: ${JSON.stringify(ags)}. Sigue lo que diga su modo y usa solo estas.`;
+      extra += `\nLas sedes reales (de agencias) son: ${JSON.stringify(ags)}. Sigue lo que diga su modo y usa solo estas, con su nombre y dirección tal cual.`;
     }
-    const msg = await llamar(e, [...messages, { role: "assistant", content: texto }, { role: "system", content: "Corrige tu mensaje antes de enviarlo:\n- " + fallas.join("\n- ") + extra + "\nDevuelve solo el mensaje corregido." }], false);
-    const nuevo = String(msg.content ?? "").trim();
+    const nuevo = await conHerramientas([...messages, { role: "assistant", content: texto },
+      { role: "system", content: "Corrige tu mensaje antes de enviarlo (puedes usar las herramientas):\n- " + fallas.join("\n- ") + extra + "\nMantén el mismo tono, los emojis y el formato. Devuelve solo el mensaje corregido." }], 3);
     if (!nuevo) break;
     texto = nuevo;
   }
+  // Nunca le llega al cliente el nombre de una herramienta escrito como texto («anotar_ficha({…})», 4-dic).
+  texto = texto.replace(new RegExp(`\\b(${NOMBRES_TOOLS.join("|")})\\s*\\([^)]*\\)?\\)?`, "g"), "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   const burbujas = texto.split(/\n\s*---\s*\n/).map((s) => s.trim()).filter(Boolean).slice(0, 2);
   return { burbujas, ficha: st.ficha, acciones: st.acciones, trazas, pedidoCreado: st.pedido };
 }

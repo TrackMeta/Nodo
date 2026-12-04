@@ -24719,7 +24719,7 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
   if (!prodId) throw new Error("el flujo no tiene producto");
   const [{ data: prod }, { data: ch }, { data: aiRows }, { data: vers }, { data: msgs }, kws, oferta] = await Promise.all([
     db.from("products").select("id, nombre, config").eq("id", prodId).maybeSingle(),
-    db.from("channels").select("nombre, negocio, entregas, timezone, moneda, ocr_config").eq("id", run.channel_id).maybeSingle(),
+    db.from("channels").select("nombre, negocio, entregas, timezone, moneda, ocr_config, negocio_form").eq("id", run.channel_id).maybeSingle(),
     db.rpc("get_channel_ai_active", { p_channel_id: run.channel_id, p_provider: "openai" }),
     db.from("product_versions").select("id, nombre, precio, activo, cantidad").eq("product_id", prodId),
     db.from("messages").select("direction, type, content, ts").eq("contact_id", run.contact_id).order("ts", { ascending: false }).limit(30),
@@ -24779,6 +24779,7 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
   const pedidoCreado = String(ctx.pedido_creado ?? "") === "si";
   const r = await responderVendedor({
     apiKey: ai.api_key, model: "gpt-4.1-mini", modo: "motor",
+    estilo: (() => { const nf = ((ch as any)?.negocio_form ?? {}) as any; const mx = Number(nf.emoji_max); return { emojiMax: nf.emoji_max == null || nf.emoji_max === "" || !Number.isFinite(mx) ? null : mx, negritas: nf.negritas !== false }; })(),
     negocio: { nombre: String((ch as any)?.nombre ?? ""), texto: String((ch as any)?.negocio ?? "") },
     producto, neg, medios, ficha: ini, historial, mensaje, oferta, pedidoCreado,
     esperandoAdelanto: pedidoCreado && String(ctx.pedido_estado ?? "") === "esperando_adelanto",
@@ -24865,7 +24866,36 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
   const handoff = r.acciones.find((a) => a.tipo === "pasar_a_humano");
   // En Lima la confirmación del flujo ya trae el resumen y el «¡Listo!»: la línea de la IA sobraría.
   const callarIA = !!accPedido && !pedidoCreado && nuevo("zona") === "lima" && !handoff;
-  if (!vieja && !callarIA) for (const b of r.burbujas) await deliverMessage(db, run.channel_id, run.contact_id, b);
+  // Por `emit` (no deliverMessage): ahí las líneas «📍 *Sede* — referencia» se vuelven la LISTA de WhatsApp («Ver
+  // agencias» / «Ver distritos») y el tope de burbuja repetida aplica igual que al bot de siempre.
+  // 🖼️ Si en este turno quedó elegida la sede, va su FICHA (la foto) detrás del texto que la nombra y antes de lo que
+  // le pide algo (la pregunta), como el bot de siempre. (4-dic, Rodrigo: salía recién al crear el pedido.)
+  const fichaSlug = !vieja && !handoff && nuevo("zona") === "provincia" ? String((run.vars as any)?._ficha_ahora ?? "") : "";
+  let fichaUrl = "";
+  if (fichaSlug) {
+    try { const { data: fa } = await db.from("sede_imagenes").select("url").eq("slug", fichaSlug).maybeSingle(); fichaUrl = String((fa as any)?.url ?? ""); } catch (_) { /* sin ficha */ }
+  }
+  delete (run.vars as any)._ficha_ahora;
+  let burbujas = vieja || callarIA ? [] : r.burbujas.map((b) => aFormatoWhatsApp(b));
+  let cola = "";
+  if (fichaUrl && burbujas.length) {
+    const ult = burbujas[burbujas.length - 1].split(/\n{2,}/);
+    // Lo que le PIDE algo va después de la foto: una pregunta o un «ahora dime / pásame…» (sin «?», 4-dic). Si no se
+    // encuentra, el primer párrafo va antes y el resto después.
+    let k = ult.findIndex((p) => /[?¿]|^\s*📍\s*\*|\b(ahora\s+)?(d[ií]me|p[aá]same|m[aá]ndame|env[ií]ame|necesito|cu[eé]ntame)\b/imu.test(p));
+    if (k <= 0 && ult.length >= 2) k = 1;
+    if (k > 0) { cola = ult.slice(k).join("\n\n").trim(); burbujas = [...burbujas.slice(0, -1), ult.slice(0, k).join("\n\n").trim()]; }
+  }
+  for (const b of burbujas) if (b) await emit(db, run, { text: b, _noTpl: true }, ctx);
+  if (fichaUrl) {
+    const ag = sedeDeLaLista(nuevo("sede"), nuevo("ciudad") || String(ctx.ciudad ?? ""));
+    const ref = String((ag as any)?.ref ?? (ag as any)?.dir ?? "").trim();
+    const cap = `📍 Esta es la sede donde lo recoges: *${ag?.l ?? nuevo("sede")}*${ref ? `\n_${ref.toLowerCase().replace(/^./, (x) => x.toUpperCase())}_` : ""}\nLo recoges con tu DNI y la clave que te paso por acá; en la agencia no pagas nada.`;
+    await emit(db, run, { media_url: fichaUrl, media_kind: "image", caption: cap, _noTpl: true }, ctx);
+    delete (run.vars as any)._ficha_sede;   // ya salió: que no se repita al crear el pedido
+    await logEvent(db, run.channel_id, run.contact_id, "nota", "🖼️ Ficha de la sede enviada", "Al elegir la sede (cerebro v3)").catch(() => {});
+  }
+  if (cola) await emit(db, run, { text: cola, _noTpl: true }, ctx);
   if (!vieja && r.acciones.some((a) => a.tipo === "pedir_datos_pago")) {
     const dp = String(ctx.datos_pago ?? "").trim();
     if (dp) {
