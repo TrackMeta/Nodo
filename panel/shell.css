@@ -1731,3 +1731,21 @@ body:has(#botTabs) .nodo-page :is(.btn,.nodo-btn,.nb-btn).primary:hover{filter:b
 /* Cambio de pestaña dentro de la misma sección: sin animaciones de entrada (no es una sección nueva). */
 html.nav-interna .nodo-page,html.nav-interna .nodo-page *,html.nav-interna .nodo-page::before,html.nav-interna .nodo-page *::before,
 html.nav-interna body.nodo-shelled .wrap::before{animation:none!important}
+
+/* ═══ Sidebar FLOTANTE (3-dic-2026, Rodrigo: «el sidebar puede tener como un relieve o algo que lo diferencie del
+   fondo» → eligió la opción 1 de tres probadas en su panel). Se despega 10 px del borde, esquinas redondeadas y sombra
+   suave: deja de mezclarse con las tarjetas blancas del contenido. Mismo menú en los dos temas; solo cambian el borde y
+   la sombra. El cajón de notificaciones se corre lo mismo para seguir pegado al menú. ═══ */
+html:not([data-ds="1"]) body .nodo-nav{
+  --nav-gap:10px;
+  margin:var(--nav-gap) 0 var(--nav-gap) var(--nav-gap);
+  height:calc(100vh - 2 * var(--nav-gap)); top:var(--nav-gap);
+  border:1px solid var(--ink-border); border-radius:18px;
+  box-shadow:0 1px 2px rgba(0,0,0,.30), 0 12px 32px rgba(0,0,0,.38);
+}
+html:not([data-ds="1"])[data-theme="light"] body .nodo-nav{
+  border-color:#E4E7EC;
+  box-shadow:0 1px 2px rgba(16,24,40,.05), 0 10px 30px rgba(16,24,40,.10);
+}
+html:not([data-ds="1"]) .nn-drawer{left:244px;top:10px;bottom:10px;border-radius:18px;border:1px solid var(--border);overflow:hidden}
+html:not([data-ds="1"]) .nodo-nav.collapsed ~ .nn-drawer{left:84px}
