@@ -3255,7 +3255,7 @@ async function generarFlujoFisico(flowId, N, E){
     bubbles:[
       { text:"¡Listo! 🙌 Para enviártelo solo falta el adelanto de *"+curSym(st.prod&&st.prod.config)+" {{adelanto}}*:" },
       { text:"{{datos_pago}}" },
-      { text:"Mándame la captura y lo verifico al toque ✅\nLos *"+curSym(st.prod&&st.prod.config)+" {{saldo}}* restantes me los pagas por acá cuando llegue a la agencia, y ahí te paso tu clave 🔑\n\n{{demora_provincia_linea}}" },
+      { text:"Mándame la captura y lo verifico al toque ✅" },   // (el saldo y el plazo van en el «¡Recibí tu adelanto!», al pagar — 4-dic, Rodrigo: «no me gusta que diga esto»)
     ],
   },false,1520,640);
   // ¿El cliente YA pagó el adelanto ANTES de dar sus datos? El motor lo enganchó
