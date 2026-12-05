@@ -211,22 +211,27 @@ export function coberturaEnvio(lugar: string, neg: NegocioCtx): Cobertura {
   }
   const z = matchZona(zonas, dicho);
   if (z) {
-    if (z.cubro === false) return limaSinReparto(dicho, z.nombre, neg);
-    // «Santa Rosa», «San Miguel», «La Victoria»… también son distritos de provincia: que lo confirme.
+    // «La Victoria», «San Miguel», «Santa Rosa»… también existen en provincia, pero si está en la lista de reparto de
+    // Lima se ASUME Lima, sin preguntar (4-dic, Rodrigo: «si alguien dice soy de La Victoria o de San Miguel, se refiere
+    // al de Lima»). Solo si NOMBRA la otra ciudad («La Victoria, Chiclayo») es provincia.
     let otros: { prov: string; dep: string }[] = [];
-    try { otros = provinciasDeDistrito(dicho).filter((p) => !/^(lima|callao)$/i.test(limpiaZona(p.prov))); } catch { otros = []; }
-    // …solo los que tienen agencia Shalom con ese nombre: si allá no hay a dónde mandarlo, el cliente es de Lima y
-    // preguntarle sobra (4-dic: «Surco» → «¿es el de Lima? hay otro en Huarochirí» y el pedido no se creaba).
-    if (otros.length) {
-      let conAgencia: Agencia[] = [];
-      try { conAgencia = agenciasDeCiudad(dicho).filter((x) => !/^(lima|callao)$/i.test(limpiaZona(x.p)) && limpiaZona(x.t) === t); } catch { conAgencia = []; }
-      const provsConAg = new Set(conAgencia.map((x) => limpiaZona(x.p)));
-      otros = otros.filter((p) => provsConAg.has(limpiaZona(p.prov)));
+    try { otros = provinciasDeDistrito(z.nombre).filter((p) => !/^(lima|callao)$/i.test(limpiaZona(p.prov))); } catch { otros = []; }
+    // Lo que dijo ADEMÁS del distrito («la victoria, chiclayo» → «chiclayo»): ahí se busca la otra ciudad. (Sin quitar el
+    // distrito, «San Miguel, Cajamarca» volvía a calzar con la provincia San Miguel y se llamaba a sí misma sin fin.)
+    const resto = ` ${t} `.replace(` ${limpiaZona(z.nombre)} `, " ").replace(` ${limpiaZona(dicho.split(/[,(]/)[0])} `, " ").replace(/\s+/g, " ");
+    const nombroOtra = resto.trim() ? otros.find((p) => {
+      const pr = limpiaZona(p.prov), dp = limpiaZona(p.dep);
+      return (pr.length >= 4 && resto.includes(` ${pr} `)) || (dp.length >= 4 && dp !== "lima" && resto.includes(` ${dp} `));
+    }) : undefined;
+    if (nombroOtra) {
+      // A la ciudad de esa provincia, con el distrito si es otro nombre (para no volver a calzar con Lima).
+      const prov = enTitulo(nombroOtra.prov), dep = enTitulo(nombroOtra.dep);
+      const r: any = coberturaEnvio(limpiaZona(prov) === limpiaZona(z.nombre) ? dep : prov, neg);
+      if (r?.tipo === "provincia") return { ...r, dicho, lugar: limpiaZona(prov) === limpiaZona(z.nombre) ? dep : prov };
+      if (r?.tipo !== "lima") return r;
     }
-    return {
-      tipo: "lima", dicho, distrito: z.nombre, entrega: entregaLima(neg, z),
-      ...(otros.length ? { confirmar: `También hay «${dicho}» en ${otros.slice(0, 3).map((p) => `${p.prov} (${p.dep})`).join(", ")}: confírmale que es el de Lima antes de cerrar.` } : {}),
-    };
+    if (z.cubro === false) return limaSinReparto(dicho, z.nombre, neg);
+    return { tipo: "lima", dicho, distrito: z.nombre, entrega: entregaLima(neg, z) };
   }
   // Fuera de la lista de reparto: el padrón dice a qué provincia y departamento pertenece.
   let provs: { prov: string; dep: string }[] = [];
