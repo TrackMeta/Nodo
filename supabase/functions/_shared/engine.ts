@@ -16165,8 +16165,11 @@ async function maybeAdelanto(db: SupabaseClient, channelId: string, contactId: s
           const { data: chD } = await db.from("channels").select("entregas").eq("id", channelId).maybeSingle();
           _dem = demoraProvincia((chD as any)?.entregas, String((o2 as any)?.shipping?.ciudad ?? ""));
         } catch { /* sin config → sin plazo */ }
+        // El total CON los extras (Pack x2 + 1 lámpara): mensajeEstadoDefault espera el total ya sumado, como se lo pasa
+        // order-update. Con el amount pelado decía «Total S/ 149» en un pedido de S/ 228 (4-dic, Probar de Rodrigo).
+        const _tot2 = (o2 as any)?.amount != null ? Number((o2 as any).amount) + (((o2 as any)?.order_bumps ?? []) as any[]).reduce((a, b) => a + (Number(b?.precio) || 0), 0) : null;
         const txt = mensajeEstadoDefault("adelanto_validado",
-          (o2 as any)?.shipping ?? null, (o2 as any)?.amount ?? null, (o2 as any)?.currency ?? null,
+          (o2 as any)?.shipping ?? null, _tot2, (o2 as any)?.currency ?? null,
           (o2 as any)?.order_bumps ?? null, (o2 as any)?.products?.nombre ?? null, _dem);
         if (txt) await deliverMessage(db, channelId, contactId, txt).catch(() => {});
         // 📎 Y el archivo que el dueño dejó pegado a este aviso (Pagos y avisos). Va
@@ -35286,7 +35289,9 @@ async function buildContext(db: SupabaseClient, run: Run) {
           const _d = String(_hE.desde ?? "").trim(), _h = String(_hE.hasta ?? "").trim();
           if (/^\d{1,2}:\d{2}$/.test(_d) && /^\d{1,2}:\d{2}$/.test(_h)) _franja = { desde: fmtHora(_d), hasta: fmtHora(_h) };
         } catch (_) { /* sin zona horaria legible → queda el "mañana" a secas, como antes */ }
-        ctx.resumen_pedido = resumenPedido(o, simboloMoneda((o as any).currency), String(ctx.producto_nombre ?? ""), _cuandoLlega, _franja);
+        // (con el total que incluye los extras, igual que los avisos de order-update)
+        const _oTot = { ...(o as any), amount: (o as any)?.amount != null ? Number((o as any).amount) + (((o as any)?.order_bumps ?? []) as any[]).reduce((a, b) => a + (Number(b?.precio) || 0), 0) : (o as any)?.amount };
+        ctx.resumen_pedido = resumenPedido(_oTot, simboloMoneda((o as any).currency), String(ctx.producto_nombre ?? ""), _cuandoLlega, _franja);
       } catch (_) { ctx.resumen_pedido = ""; }
     }
   } catch (_) { /* columna/tabla pendiente */ }

@@ -3249,7 +3249,14 @@ async function generarFlujoFisico(flowId, N, E){
     // 📏 Corto (Rodrigo, 2026-10-01: «el mensaje del adelanto es largo»): cinco bloques en vez de ocho. La
     // captura y el saldo van en un párrafo; la promesa de despacho y el plazo, en otro (el motor ya los
     // junta también en los flujos viejos). «Me los pagas POR ACÁ»: el saldo se paga a nosotros, no en el mostrador.
-    bubbles:[{ text:"¡Perfecto! 🙌 Para mandártelo, solo necesito un adelanto de *"+curSym(st.prod&&st.prod.config)+" {{adelanto}}*:\n\n{{datos_pago}}\n\nMándame la captura y lo verifico enseguida. Los *"+curSym(st.prod&&st.prod.config)+" {{saldo}}* restantes me los pagas por acá cuando ya esté en la agencia, y ahí te paso tu clave para recogerlo.\n\n{{promesa_despacho}} {{demora_provincia_linea}}" }],
+    // 💬 (4-dic, Rodrigo: «puede quedar mejor, un poco más corto y en burbujas») Tres burbujas: el adelanto, los datos
+    // de pago SOLOS (se copian de un toque) y la captura + el saldo + el plazo. Sin la promesa de la guía: el aviso de
+    // «¡Recibí tu adelanto!» ya le dice que le avisamos al llegar.
+    bubbles:[
+      { text:"¡Listo! 🙌 Para enviártelo solo falta el adelanto de *"+curSym(st.prod&&st.prod.config)+" {{adelanto}}*:" },
+      { text:"{{datos_pago}}" },
+      { text:"Mándame la captura y lo verifico al toque ✅\nLos *"+curSym(st.prod&&st.prod.config)+" {{saldo}}* restantes me los pagas por acá cuando llegue a la agencia, y ahí te paso tu clave 🔑\n\n{{demora_provincia_linea}}" },
+    ],
   },false,1520,640);
   // ¿El cliente YA pagó el adelanto ANTES de dar sus datos? El motor lo enganchó
   // al crear el pedido (engancharPrepagoAdelanto) y marcó `adelanto_prepagado`. Si
