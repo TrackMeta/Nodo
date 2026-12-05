@@ -20,7 +20,7 @@ import { puntoDeDistrito } from "../distritos-geo.ts";
 import { demoraProvincia, entregaHoy, esLimaGenerica, limpiaZona, matchZona, proximaEntrega, type Zona } from "../engine.ts";
 
 // ── Lo que el motor ya tiene cargado ────────────────────────────────
-export interface VersionProducto { id: string; nombre: string; precio: number | null; activo?: boolean; cantidad?: number | null }
+export interface VersionProducto { id: string; nombre: string; precio: number | null; activo?: boolean; cantidad?: number | null; descripcion?: string | null }
 export interface ProductoCtx { id?: string; nombre: string; config?: any; versiones: VersionProducto[] }
 export interface NegocioCtx { entregas?: any; timezone?: string | null; moneda?: string | null }
 export interface OfertaCtx { opcion_id: string; precio: number; vence?: string | null }
@@ -39,6 +39,16 @@ const sedeIA = (a: Agencia, km?: number): SedeIA => ({
 // ═════════════════════════════════════════════════════════════════
 // 1) VER PRODUCTO — precios, opciones y la ficha (lo que se puede afirmar y lo que NO se promete)
 // ═════════════════════════════════════════════════════════════════
+// Texto o lista ([{q,a}] / [{objecion,respuesta}]) → «P: … / R: …», recortado.
+function textoDeItems(txt: unknown, items: unknown, max: number): string {
+  if (Array.isArray(items) && items.length) {
+    return items.map((it: any) => {
+      const q = String(it?.q ?? it?.pregunta ?? it?.objecion ?? it?.o ?? "").trim(), r = String(it?.a ?? it?.respuesta ?? it?.r ?? "").trim();
+      return q && r ? `P: ${q}\nR: ${r}` : "";
+    }).filter(Boolean).join("\n").slice(0, max);
+  }
+  return String(txt ?? "").trim().slice(0, max);
+}
 export function verProducto(p: ProductoCtx, neg: NegocioCtx, oferta?: OfertaCtx | null) {
   const ia = p.config?.ia ?? {};
   const opciones = (p.versiones ?? []).filter((v) => v.activo !== false && v.precio != null)
@@ -47,7 +57,7 @@ export function verProducto(p: ProductoCtx, neg: NegocioCtx, oferta?: OfertaCtx 
       const precio = Number(v.precio);
       const conOferta = oferta && oferta.opcion_id === v.id && Number.isFinite(Number(oferta.precio)) ? Number(oferta.precio) : null;
       return {
-        id: v.id, nombre: v.nombre, precio, unidades,
+        id: v.id, nombre: v.nombre, precio, unidades, ...(String(v.descripcion ?? "").trim() ? { descripcion: String(v.descripcion).trim().slice(0, 300) } : {}),
         precio_por_unidad: Math.round((precio / unidades) * 100) / 100,
         ...(conOferta != null ? { precio_oferta: conOferta, oferta_vence: oferta?.vence ?? null } : {}),
       };
@@ -58,6 +68,11 @@ export function verProducto(p: ProductoCtx, neg: NegocioCtx, oferta?: OfertaCtx 
     moneda: neg.moneda ?? "PEN",
     descripcion: String(ia.detalle ?? p.config?.contexto_producto ?? "").trim(),
     no_prometer: String(ia.limites ?? "").trim(),
+    // (6-dic) Preguntas frecuentes, objeciones y reglas de la ficha: el cerebro solo veía la descripción, y en digital
+    // («¿tiene certificado?», «¿cómo me llega?», «está caro») la respuesta vive acá.
+    faq: textoDeItems(p.config?.faq, p.config?.faq_items, 2500),
+    objeciones: textoDeItems(ia.objeciones, ia.objeciones_items, 1500),
+    reglas: [ia.proceso, ia.reglas_producto, ia.reglas_precio].map((x) => String(x ?? "").trim()).filter(Boolean).join("\n").slice(0, 1500),
     opciones,
   };
 }

@@ -24753,7 +24753,7 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
     db.from("products").select("id, nombre, config").eq("id", prodId).maybeSingle(),
     db.from("channels").select("nombre, negocio, entregas, timezone, moneda, ocr_config, negocio_form").eq("id", run.channel_id).maybeSingle(),
     db.rpc("get_channel_ai_active", { p_channel_id: run.channel_id, p_provider: "openai" }),
-    db.from("product_versions").select("id, nombre, precio, activo, cantidad").eq("product_id", prodId),
+    db.from("product_versions").select("id, nombre, precio, activo, cantidad, descripcion").eq("product_id", prodId),
     db.from("messages").select("direction, type, content, ts").eq("contact_id", run.contact_id).order("ts", { ascending: false }).limit(30),
     keywordsDelCanal(db, run.channel_id),
     ofertaActiva(db, run),
@@ -24838,6 +24838,32 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
   for (const v of variantes) pon(v.clave, ctx[v.clave] ?? (run.vars as any)?.[v.clave]);
   const envioCobro = { lima: envioCobroDe(ctx, "lima"), provincia: envioCobroDe(ctx, "provincia") };
 
+  // 💻 DIGITAL (6-dic): la ficha es solo la versión elegida. Lo de siempre se queda en el motor: varios productos en un
+  // pago (detectarCombo), el monto (precioEsperado), los datos de pago (maybeDatosPago), el comprobante y la entrega.
+  const digital = esDigital(ctx);
+  let notaMotor = "", datosPagoEnviados = false;
+  const montosExtra: number[] = [];
+  if (digital) {
+    for (const k of Object.keys(ini)) delete ini[k];
+    const opV = String(ctx.opcion_id ?? run.vars?.opcion_id ?? "");
+    const vSel = (producto.versiones as any[]).find((v) => v.id === opV);
+    if (vSel) pon("opcion", vSel.nombre);
+    if (mensaje) {
+      await detectarCombo(db, run, ctx, mensaje).catch(async (e) => {
+        await logEvent(db, run.channel_id, run.contact_id, "error", "🛒 No pude armar la compra de varios productos", String((e as any)?.message ?? e).slice(0, 200)).catch(() => {});
+      });
+    }
+    const combo = (((run.vars as any)?._combo ?? []) as any[]).filter((c) => !c?.fisico);
+    if (combo.length) {
+      const pe = await precioEsperado(db, run, ctx).catch(() => null);
+      notaMotor = `se lleva ADEMÁS en el mismo pago: ${combo.map((c) => `${c.producto}${c.nombre && c.nombre !== c.producto ? ` (${c.nombre})` : ""}${c.precio != null ? ` S/ ${c.precio}` : " — falta que elija su versión"}`).join(", ")}` +
+        (pe?.monto != null ? `; TOTAL a pagar por todo: S/ ${pe.monto} (el sistema lo pone en los datos de pago)` : "");
+      for (const c of combo) if (Number.isFinite(Number(c.precio))) montosExtra.push(Number(c.precio));
+      if (pe?.monto != null) montosExtra.push(Number(pe.monto));
+    }
+    datosPagoEnviados = filas.some((m) => m?.direction === "out" && /^Son \*/.test(String(m?.content?.text ?? "")));
+  }
+
   const pedidoCreado = String(ctx.pedido_creado ?? "") === "si";
   const r = await responderVendedor({
     apiKey: ai.api_key, model: "gpt-4.1-mini", modo: "motor",
@@ -24845,6 +24871,7 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
     negocio: { nombre: String((ch as any)?.nombre ?? ""), texto: String((ch as any)?.negocio ?? "") },
     producto, neg, medios, ficha: ini, historial, mensaje, oferta, pedidoCreado,
     variantes, stock: (ctx._stock && typeof ctx._stock === "object") ? ctx._stock : null, envioCobro,
+    tipo: digital ? "digital" : "fisico", notaMotor, montosExtra, datosPagoEnviados,
     esperandoAdelanto: pedidoCreado && String(ctx.pedido_estado ?? "") === "esperando_adelanto",
     anotarUso: (m, entrada, salida, cache) => anotarUsoIA(db, run.channel_id, ai.provider ?? "openai", m, "vender", entrada, salida, cache),
   });
@@ -24855,6 +24882,16 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
   const cambio = (k: string) => nuevo(k) !== String(ini[k]?.valor ?? "");
   const set = (k: string, v: string) => setField(db, run.channel_id, run.contact_id, k, v);
   const cambios: string[] = [];
+  // 💻 Digital: la versión que eligió queda sellada como la elige el motor de siempre (opcion_id): de ahí salen el monto
+  // de los datos de pago, el {{precio}}, la validación del comprobante y el pedido.
+  if (digital && cambio("opcion") && nuevo("opcion")) {
+    const v = (producto.versiones as any[]).find((x) => x.nombre === nuevo("opcion"));
+    if (v && v.id !== String(ctx.opcion_id ?? run.vars?.opcion_id ?? "")) {
+      run.vars.opcion_id = v.id; ctx.opcion_id = v.id;
+      await set("opcion_id", v.id); await set("opcion_elegida", v.nombre);
+      cambios.push(`versión ${v.nombre}`);
+    }
+  }
   if (cambio("zona") || cambio("distrito") || cambio("ciudad")) {
     const zona = nuevo("zona");
     if (zona === "lima" && nuevo("distrito")) {
@@ -24983,7 +25020,17 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
     await logEvent(db, run.channel_id, run.contact_id, "nota", "🖼️ Ficha de la sede enviada", "Al elegir la sede (cerebro v3)").catch(() => {});
   }
   if (cola) await emit(db, run, { text: cola, _noTpl: true }, ctx);
-  if (!vieja && r.acciones.some((a) => a.tipo === "pedir_datos_pago")) {
+  if (!vieja && digital && r.acciones.some((a) => a.tipo === "pedir_datos_pago")) {
+    // 💻 Digital: el bloque de siempre («Son *S/ X* 👇» + los medios), con el monto real (versión, oferta, combo, upgrade).
+    // `reenviar`: lo decidió la IA porque los pidió de nuevo o recién quiere pagar; maybeDatosPago igual no los repite si
+    // acaban de salir y no cambió el monto.
+    const pe = await precioEsperado(db, run, ctx).catch(() => null);
+    const unico = (producto.versiones as any[]).filter((v) => v.activo !== false).length <= 1;
+    await maybeDatosPago(db, run.channel_id, run.contact_id, mensaje, r.burbujas.join("\n"), true, undefined,
+      { monto: pe?.monto ?? null, sym: simboloMoneda(ctx.moneda as string), unico, reenviar: true }).catch(async (e) => {
+        await logEvent(db, run.channel_id, run.contact_id, "error", "💳 No salieron los datos de pago (cerebro digital)", String((e as any)?.message ?? e).slice(0, 200)).catch(() => {});
+      });
+  } else if (!vieja && r.acciones.some((a) => a.tipo === "pedir_datos_pago")) {
     const dp = String(ctx.datos_pago ?? "").trim();
     if (dp) {
       const sym = simboloMoneda(ctx.moneda as string);
@@ -25052,7 +25099,8 @@ async function runIa(db: SupabaseClient, run: Run, node: Node, ctx: any) {
   }
 
   // 🧠 Nuevo bot vendedor (channels.vendedor_v3): contesta el cerebro con herramientas. Si falla, sigue el de siempre.
-  if (op === "generar_texto" && !esDigital(ctx) && !esMicroapp(ctx) && ctx.last_input_type !== "image" && await vendedorV3Activo(db, run)) {
+  // (6-dic) También el DIGITAL, mientras no haya pedido (después del pago siguen la entrega y la postventa de siempre).
+  if (op === "generar_texto" && (!esDigital(ctx) || String(ctx.pedido_creado ?? "") !== "si") && !esMicroapp(ctx) && ctx.last_input_type !== "image" && await vendedorV3Activo(db, run)) {
     try {
       await runVendedorV3(db, run, node, ctx);
       return;

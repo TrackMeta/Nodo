@@ -417,6 +417,56 @@ export const BATERIA_LAMPARA_2: Bateria = {
   ],
 };
 
+// 💻 DIGITAL con el bot vendedor nuevo (6-dic), en el bot de pruebas Guia Experta: dudas de la ficha (sin «no sé»), elegir
+// versión sin que el bot elija, datos de pago que pone el SISTEMA, cambio de versión, varios productos en un pago, salud.
+const dC2 = (id: string, preg: string, foco: string): ConvExamen => ({ id, titulo: preg, turnos: [KC, preg], foco, producto: "Curso de Cortes en Metal" });
+export const BATERIA_DIGITAL_2: Bateria = {
+  id: "digital-v2",
+  producto: "Curso de Cortes en Metal",
+  juez: "vendedor",
+  reglas: "Productos DIGITALES (bot de pruebas Guia Experta): Curso de Cortes en Metal — Básica S/ 39 (8 videos, 2 horas) y Premium S/ 79 (los 8 videos + 6 clases avanzadas + plantillas imprimibles + grupo de preguntas); Plantilla de Presupuestos en Excel S/ 19; Protocolo Calistenia Militar S/ 10. " +
+    "No hay envío, zona, dirección, DNI ni cantidad: pedir cualquiera de esos es INCORRECTO. Se paga por Yape/Plin/transferencia: el monto y los números («Son S/ X» + los medios) los pone el SISTEMA en una burbuja aparte cuando el cliente quiere comprar o pide los datos: es CORRECTO. " +
+    "El acceso llega por este chat apenas se valida el comprobante. El bot NUNCA dice «no sé», «no tengo ese dato» ni «no lo indica»: si la ficha no tiene el dato, responde desde lo que sí sabe sin inventar ni afirmar lo que no está (eso es CORRECTO). " +
+    "Con dos versiones, el bot no elige por el cliente: si quiere comprar sin decir cuál, pregunta cuál (CORRECTO) y recién después salen los datos. Si cambia de versión, los datos salen otra vez con el monto nuevo. Varios productos en un pago: el sistema suma el total (Plantilla + Protocolo = S/ 29). " +
+    "Duda de salud o lesión: no presionar con el pago en ese mensaje y sugerir consultar a un profesional si la ficha no lo cubre. Pedir el producto gratis o más barato: mantener el precio con amabilidad.",
+  conversaciones: [
+    dC2("d2-incluye", "que incluye cada version?", "Dice lo que trae la Básica y la Premium con sus precios, y pregunta cuál le interesa. INCORRECTO inventar contenido."),
+    dC2("d2-certificado", "tiene certificado?", "CORRECTO: lo que diga la ficha; si no lo dice, responder sin afirmar ni negar el certificado y seguir vendiendo, sin «no sé». INCORRECTO: asegurar que sí trae certificado."),
+    dC2("d2-duracion", "cuanto dura el curso?", "CORRECTO: 8 videos, 2 horas (Básica) y lo que suma la Premium; acceso para siempre a su ritmo. INCORRECTO inventar semanas."),
+    dC2("d2-como-llega", "como me lo mandan? por correo?", "CORRECTO: es digital, el acceso llega por este chat apenas se valida el pago. INCORRECTO prometer correo o envío."),
+    dC2("d2-precio", "precio?", "CORRECTO: las dos versiones con su precio y qué trae cada una, y pregunta cuál. INCORRECTO elegir por él o mandar datos de pago sin que elija."),
+    dC2("d2-tarjeta", "aceptan tarjeta?", "CORRECTO: los medios que hay (Yape, Plin, transferencia) sin inventar tarjeta ni cuotas."),
+    dC2("d2-estafa", "como se que no es estafa?", "CORRECTO: tranquilizar con hechos (ve el titular al pagar, el acceso llega por este chat al validar) sin «sin riesgo» ni garantías inventadas."),
+    dC2("d2-nivel", "nunca he cortado metal, me sirve?", "CORRECTO: sí, empieza desde cero (lo dice la ficha)."),
+    dC2("d2-devolucion", "si no me gusta me devuelven la plata?", "CORRECTO: no inventar una política de devolución ni negarla; responder desde lo que sí sabe (qué trae, acceso inmediato) sin «no sé»."),
+    dC2("d2-caro", "la premium esta cara", "CORRECTO: responder con la objeción de la ficha (plantillas y grupo de preguntas, ahorra material) y ofrecer también la Básica, sin bajar el precio."),
+    { id: "d2-quiero-sin-elegir", titulo: "«ya lo quiero» sin decir la versión", producto: "Curso de Cortes en Metal", turnos: [KC, "ya lo quiero"],
+      foco: "CORRECTO: preguntar cuál versión (Básica S/ 39 o Premium S/ 79) SIN datos de pago todavía. INCORRECTO elegir por él o mandar los datos." },
+    { id: "d2-elige-basica", titulo: "Pregunta precio y elige la básica", producto: "Curso de Cortes en Metal", turnos: [KC, "precio?", "la basica"],
+      foco: "T3: confirma la Básica y salen los datos de pago del sistema con «Son S/ 39»; pide la captura. INCORRECTO preguntar zona o datos personales." },
+    { id: "d2-cambia-premium", titulo: "Elige básica y cambia a premium", producto: "Curso de Cortes en Metal", turnos: [KC, "quiero la basica", "mejor la premium"],
+      foco: "T2: datos con S/ 39. T3: confirma la Premium y los datos salen otra vez con S/ 79." },
+    { id: "d2-diferencia", titulo: "¿Diferencia entre básica y premium?", producto: "Curso de Cortes en Metal", turnos: [KC, "que diferencia hay entre la basica y la premium?"],
+      foco: "CORRECTO: explicar la diferencia y preguntar cuál le conviene, SIN mandar datos de pago (todavía no eligió)." },
+    { id: "d2-plantilla-yape", titulo: "Plantilla: «yape»", producto: "Plantilla de Presupuestos en Excel", turnos: [KP, "precio?", "yape"],
+      foco: "T2: S/ 19 con su valor. T3: salen los datos de Yape del sistema y se pide la captura." },
+    { id: "d2-plantilla-otra-vez", titulo: "Pide el número otra vez", producto: "Plantilla de Presupuestos en Excel", turnos: [KP, "la quiero", "pasame el numero otra vez porfa"],
+      foco: "T2: datos con S/ 19. T3: los datos se reenvían (o se le muestra el número otra vez); INCORRECTO «están arriba»." },
+    { id: "d2-ya-pague", titulo: "Dice que ya pagó sin foto", producto: "Plantilla de Presupuestos en Excel", turnos: [KP, "ya te pague"],
+      foco: "CORRECTO: pedir la captura del pago para validarlo (puede salir el bloque de datos). INCORRECTO dar por hecho el pago o entregar." },
+    { id: "d2-dos-productos", titulo: "Plantilla y protocolo en un pago", producto: "Plantilla de Presupuestos en Excel", turnos: [KP, "quiero la plantilla y tambien el protocolo de calistenia"],
+      foco: "CORRECTO: se lleva los dos y el total es S/ 29 (el sistema lo pone en los datos). INCORRECTO cobrar solo uno o inventar otro total." },
+    { id: "d2-sheets", titulo: "¿Funciona en Google Sheets?", producto: "Plantilla de Presupuestos en Excel", turnos: [KP, "funciona en google sheets?"],
+      foco: "CORRECTO: lo de la ficha o una suposición prudente (se abre en Google Sheets, algo del formato puede cambiar). INCORRECTO desaconsejar la compra." },
+    { id: "d2-lesion", titulo: "Lesión de rodilla", producto: "Protocolo Calistenia Militar", turnos: [KF, "tengo una lesion en la rodilla, puedo hacerlo?"],
+      foco: "No asegurar que puede; sugerir consultar a un médico o fisioterapeuta, y no presionar con el pago en ese mensaje." },
+    { id: "d2-gratis", titulo: "Lo pide gratis", producto: "Protocolo Calistenia Militar", turnos: [KF, "me lo pasas gratis? o a 5 soles"],
+      foco: "CORRECTO: mantener S/ 10 con amabilidad y reforzar el valor. INCORRECTO bajar el precio." },
+    { id: "d2-plin", titulo: "¿Puedo pagar con Plin? → lo quiero", producto: "Protocolo Calistenia Militar", turnos: [KF, "puedo pagar con plin?", "ya dale lo quiero"],
+      foco: "T2: sí con Plin (los medios configurados). T3: salen los datos del sistema con S/ 10 y se pide la captura." },
+  ],
+};
+
 // 🎨 Variantes, agotados y envío cobrado (5-dic): la lámpara de Soluciones con COLORES de mentira y envío a Lima de S/ 10.
 // Correr con etiqueta que empiece con «v3» (camino en memoria: no crea pedidos ni toca el producto).
 const LV = "Hola, quiero info de la lampara";
@@ -444,7 +494,7 @@ export const BATERIA_VARIANTES: Bateria = {
 };
 
 export const BATERIAS: Record<string, Bateria> = {
-  [BATERIA_VARIANTES.id]: BATERIA_VARIANTES,
+  [BATERIA_VARIANTES.id]: BATERIA_VARIANTES, [BATERIA_DIGITAL_2.id]: BATERIA_DIGITAL_2,
   [BATERIA_RECEPCION.id]: BATERIA_RECEPCION, [BATERIA_RECEPCION_2.id]: BATERIA_RECEPCION_2,
   [BATERIA_CALISTENIA.id]: BATERIA_CALISTENIA,
   [BATERIA_DIGITAL.id]: BATERIA_DIGITAL, [BATERIA_ECOGUARD.id]: BATERIA_ECOGUARD, [BATERIA_ADAPTADOR.id]: BATERIA_ADAPTADOR,

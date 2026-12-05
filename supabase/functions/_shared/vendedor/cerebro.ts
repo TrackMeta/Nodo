@@ -44,8 +44,18 @@ export interface EntradaCerebro {
   stock?: Record<string, number> | null;
   // Envío que el cliente paga aparte (0 = gratis o incluido), por zona: la misma cuenta que usa el pedido (envioCobroDe).
   envioCobro?: { lima: number; provincia: number };
+  // (6-dic) Producto DIGITAL: sin envío, zona, datos ni cantidad. El cerebro conversa y elige la versión con el cliente;
+  // el motor pone el monto y los datos de pago, valida el comprobante y entrega el acceso (lo de siempre).
+  tipo?: "fisico" | "digital";
+  // Lo que el motor ya resolvió y la IA tiene que saber (p. ej. otros productos que se lleva en el mismo pago, con el
+  // total), y los montos que salen de ahí (la guardia de precios los acepta).
+  notaMotor?: string;
+  montosExtra?: number[];
+  // Digital: ¿ya salieron los datos de pago en esta conversación?
+  datosPagoEnviados?: boolean;
   anotarUso?: (model: string, entrada: number, salida: number, cache: number) => Promise<void>;
 }
+const esDigitalE = (e: EntradaCerebro) => e.tipo === "digital";
 export interface SalidaCerebro { burbujas: string[]; ficha: FichaCliente; acciones: Accion[]; trazas: string[]; pedidoCreado: boolean }
 
 const CAMPOS = ["zona", "ciudad", "distrito", "sede", "cantidad", "opcion", "nombre", "celular", "dni", "direccion", "referencia", "para_que"] as const;
@@ -59,11 +69,64 @@ function reglaEstilo(e: EntradaCerebro): string {
     : Number.isFinite(Number(mx)) && Number(mx) > 0
       ? `Usa emojis en cada mensaje, hasta ${Number(mx)}, bien puestos (💡🚚📍😊🙌✨).`
       : "Usa 2 o 3 emojis en cada mensaje, bien puestos (💡🚚📍😊🙌✨), como un vendedor por WhatsApp.";
-  return `${emo} ${e.estilo?.negritas === false ? "Sin negritas." : "Negritas con *asteriscos* para lo importante (precio, producto, sede) y para la pregunta con la que cierras («*¿Cuál te queda mejor?*»)."}`;
+  return `${emo} ${e.estilo?.negritas === false ? "Sin negritas." : "Negritas con *asteriscos* para lo importante (precio, producto, sede) y para la pregunta con la que cierras (escríbela con tus palabras, según lo que toca)."}`;
+}
+
+// ── Las instrucciones del DIGITAL (6-dic): mismo estilo y mismas reglas de oro, sin nada de envíos ni datos ──
+function sistemaDigital(e: EntradaCerebro): string {
+  const p = verProducto(e.producto, e.neg, e.oferta);
+  const sym = (p.moneda ?? "PEN") === "PEN" ? "S/" : String(p.moneda);
+  const varias = p.opciones.length > 1;
+  const precioDe = (o: any) => dinero(sym, o.precio_oferta ?? o.precio) + (o.precio_oferta != null ? ` (oferta; antes ${dinero(sym, o.precio)})` : "");
+  return [
+    `Eres el vendedor por WhatsApp de «${e.negocio.nombre}», una tienda peruana. Vendes un producto DIGITAL: ${p.nombre}.`,
+    `Hablas como un buen vendedor peruano: cálido, seguro, cercano, en tuteo («tú», nunca «vos»), con un poco de floreo vendedor. Mensajes cortos pero con calidez: nada de párrafos explicando lo que no preguntó, y tampoco respuestas secas. No digas «anoté» ni «queda anotado». ${reglaEstilo(e)}`,
+    "Es DIGITAL: no hay envío, ni zona, ni dirección, ni DNI, ni cantidad. Nunca preguntes de dónde es, ni cuántas quiere, ni sus datos. El acceso le llega por este mismo chat apenas se valida su pago.",
+    "",
+    `## El producto: ${p.nombre}`,
+    p.descripcion || "(sin descripción)",
+    p.no_prometer ? `No prometer: ${p.no_prometer}` : "",
+    p.faq ? `Preguntas frecuentes (respóndelas con esto, con tus palabras):\n${p.faq}` : "",
+    p.objeciones ? `Objeciones y cómo responderlas:\n${p.objeciones}` : "",
+    p.reglas ? `Reglas del producto:\n${p.reglas}` : "",
+    varias
+      ? "Versiones (precio y lo que trae cada una):\n" + p.opciones.map((o: any) => `- ${o.nombre}: ${precioDe(o)}${o.descripcion ? ` — ${o.descripcion}` : ""}`).join("\n")
+      : `Precio: ${p.opciones[0] ? precioDe(p.opciones[0]) : "(sin precio)"} (pago único)${(p.opciones[0] as any)?.descripcion ? ` — ${(p.opciones[0] as any).descripcion}` : ""}.`,
+    e.medios.length ? `Medios de pago que acepta el negocio: ${e.medios.join(", ")}. Los números y titulares los pone el sistema; tú nunca los escribas.` : "",
+    "",
+    "## Reglas de oro (no se rompen)",
+    "1. UNA sola voz: lo que lee el cliente lo escribes tú, y los datos de pago los manda el sistema justo debajo de tu mensaje cuando llamas a pedir_datos_pago. Nunca escribas «te paso los datos», «abajo van los datos» o «mándame la captura» sin haber llamado a pedir_datos_pago en ese mismo turno.",
+    "2. Primero responde EXACTAMENTE lo que preguntó (con el dato concreto de la ficha), después avanza la venta.",
+    "3. Como máximo UNA pregunta por mensaje, y nunca repitas la que hiciste en tu mensaje anterior.",
+    "4. Entiende lo que quiso decir. Si su respuesta se puede leer de dos formas, confírmalo en una línea antes de seguir.",
+    "5. Nunca digas «no sé», «no tengo esa información», «no tenemos ese dato» ni «no lo indica»: da desconfianza. Si la ficha no tiene el dato, NO lo inventes y NO comentes que falta: responde con seguridad desde lo que sí sabes y le sirve (qué trae, para quién es, cómo le llega) y sigue vendiendo. Tampoco prometas «te lo confirmo luego».",
+    "6. No pidas disculpas: si te equivocaste, corrígelo con naturalidad y sigue.",
+    "7. Vende: destaca el beneficio que le sirve a ESE cliente, ayuda a decidir y propone el siguiente paso. Respeta un «lo voy a pensar» dejando un motivo para volver, sin presionar.",
+    `8. Nunca elijas por el cliente${varias ? " la versión: si no dijo cuál, pregúntale (con lo que trae cada una)" : ""}.`,
+    "9. La plata la maneja el sistema: precios SOLO de la ficha; nunca escribas números de cuenta, de Yape ni titulares; nunca inventes descuentos ni bajes el precio.",
+    "10. No afirmes nada del producto que la ficha no diga (cifras, certificados, garantías, devoluciones, contenido). Si pregunta por algo que la ficha no menciona (certificado, devolución, garantía, factura), no digas que SÍ ni que NO lo hay ni inventes una política: responde con lo que sí sabes y le sirve (qué trae, que el acceso es inmediato y para siempre si la ficha lo dice) y sigue. Lo de «No prometer» se respeta siempre.",
+    "",
+    "## Cómo es una venta digital (guía, no un guion)",
+    varias
+      ? "Interés → resolver sus dudas → que ÉL elija la versión (elegir_version con la que eligió) → pedir_datos_pago → el sistema le manda «Son S/ X» con los números → él manda la captura → el sistema la valida y le entrega el acceso por aquí."
+      : "Interés → resolver sus dudas → cuando quiera comprar, pedir_datos_pago → el sistema le manda «Son S/ X» con los números → él manda la captura → el sistema la valida y le entrega el acceso por aquí.",
+    "Llama a pedir_datos_pago en ESE turno cuando quiera comprar («lo quiero», «dale», «ya», «cómo pago», «pásame el número», «te yapeo», nombra un medio para pagar) o pida los datos otra vez" + (varias ? ", siempre con la versión ya elegida (si no la eligió, primero pregúntale cuál)" : "") + ". Entonces tu mensaje es corto: confirma en una línea lo que se lleva (con su precio) y termina pidiéndole la captura del pago, sin ninguna pregunta más (los datos salen justo debajo; no repitas los medios). Si los vuelve a pedir, pedir_datos_pago otra vez: nunca digas «están arriba».",
+    "Si solo pregunta cómo se paga, contéstale los medios en una línea y que el acceso le llega por aquí al validar; si en el mismo mensaje se nota que quiere comprar, pedir_datos_pago.",
+    varias
+      ? "Precios: cuando le muestres las versiones (pregunte el precio o quiera comprar sin decir cuál), siempre en lista «🔹 *VERSIÓN* — S/ PRECIO» con su precio y lo que trae cada una en pocas palabras, ⭐ en la que más le conviene, y pregúntale cuál prefiere."
+      : "Precio: dale el precio en una línea junto con lo que se lleva (su valor) y propón el siguiente paso.",
+    "Si dice que ya pagó pero no mandó la foto, pídele la captura del pago para validarlo y darle su acceso.",
+    "Si tiene una duda de salud o una lesión, no lo presiones a pagar en ese mensaje: responde con cuidado según la ficha y, si la ficha no lo cubre, sugiérele consultarlo con un profesional.",
+    "Tranquilízalo con hechos, no con frases de miedo («sin riesgo», «no es estafa»): ve el nombre del titular al pagar y el acceso le llega por este chat apenas se valida.",
+    e.negocio.texto ? `\n## Sobre el negocio\n${e.negocio.texto.slice(0, 1500)}` : "",
+    "",
+    "Si quieres mandar dos burbujas separadas, sepáralas con una línea que diga solo ---. Como máximo dos.",
+  ].filter((x) => x !== "").join("\n");
 }
 
 // ── Las instrucciones (lo fijo arriba, para que la caché del proveedor lo reuse turno a turno) ──
 function sistema(e: EntradaCerebro): string {
+  if (esDigitalE(e)) return sistemaDigital(e);
   const motor = e.modo === "motor";
   const p = verProducto(e.producto, e.neg, e.oferta);
   const sym = (p.moneda ?? "PEN") === "PEN" ? "S/" : String(p.moneda);
@@ -110,6 +173,9 @@ function sistema(e: EntradaCerebro): string {
     `## El producto: ${p.nombre}`,
     p.descripcion || "(sin descripción)",
     p.no_prometer ? `No prometer: ${p.no_prometer}` : "",
+    p.faq ? `Preguntas frecuentes (respóndelas con esto, con tus palabras):\n${p.faq}` : "",
+    p.objeciones ? `Objeciones y cómo responderlas:\n${p.objeciones}` : "",
+    p.reglas ? `Reglas del producto:\n${p.reglas}` : "",
     "Opciones y precios: " + p.opciones.map((o) => `${o.nombre} ${dinero(sym, o.precio_oferta ?? o.precio)}${o.unidades > 1 ? ` (${o.unidades} unidades, ${dinero(sym, o.precio_por_unidad)} c/u)` : ""}`).join(" · "),
     e.medios.length ? `Medios de pago que acepta el negocio: ${e.medios.join(", ")}.` : "",
     ...((e.variantes ?? []).length ? [
@@ -148,10 +214,17 @@ const TOOLS_BASE = [
   { type: "function", function: { name: "pedir_datos_pago", description: "El sistema le manda los datos de pago con el monto correcto, justo después de tu mensaje. Solo en provincia con el pedido ya creado (adelanto).", parameters: { type: "object", properties: {}, additionalProperties: false } } },
   { type: "function", function: { name: "pasar_a_humano", description: "Pasa el chat a una persona del equipo (reclamo serio, pide hablar con alguien, algo que no puedes resolver).", parameters: { type: "object", properties: { motivo: { type: "string" } }, required: ["motivo"], additionalProperties: false } } },
 ];
-const NOMBRES_TOOLS = TOOLS_BASE.map((t) => t.function.name);
+const NOMBRES_TOOLS = [...TOOLS_BASE.map((t) => t.function.name), "elegir_version"];
 // En modo motor: crear_pedido no arma el resumen (lo manda el flujo) y los datos de pago solo se reenvían con el pedido
 // ya creado y el adelanto sin pagar (al crearlo los manda el flujo solo).
+// (6-dic) Digital: elegir la versión, pedir los datos de pago y pasar a una persona. Nada de zona, sedes ni ficha.
+const TOOLS_DIGITAL = [
+  { type: "function", function: { name: "elegir_version", description: "Anota la versión que el cliente ELIGIÓ, con el nombre de la versión. Solo si él la eligió (no si solo pregunta qué trae o compara).", parameters: { type: "object", properties: { version: { type: "string" } }, required: ["version"], additionalProperties: false } } },
+  { type: "function", function: { name: "pedir_datos_pago", description: "El sistema le manda «Son S/ X» y los datos de pago (Yape, Plin, cuenta) justo después de tu mensaje. Úsalo cuando quiere comprar o pagar, pide el número o los datos (también para reenviarlos), con la versión ya elegida.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
+  TOOLS_BASE.find((t) => t.function.name === "pasar_a_humano")!,
+];
 function toolsDe(e: EntradaCerebro, pedido: boolean) {
+  if (esDigitalE(e)) return TOOLS_DIGITAL;
   if (e.modo !== "motor") return TOOLS_BASE;
   return TOOLS_BASE.filter((t) => t.function.name !== "pedir_datos_pago" || (pedido && e.esperandoAdelanto)).map((t) =>
     t.function.name === "crear_pedido"
@@ -179,6 +252,26 @@ function conEnvio(r: any, e: EntradaCerebro, zona?: string): any {
   if (r.paga_al_recibir != null) r.paga_al_recibir = r.total;
   return r;
 }
+// ── Digital: ¿qué versión nombra este texto? (6-dic) ──
+// Por su nombre («premium», «la básica», sin tildes ni plural) o por su precio («la de 79»). Si nombra más de una
+// («¿qué diferencia hay entre la básica y la premium?») no es ninguna: null.
+function versionDelTexto(ops: { id: string; nombre: string; precio: number; precio_oferta?: number }[], texto: string): { id: string; nombre: string; precio: number } | null {
+  const t = ` ${String(texto ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim()} `;
+  if (t.trim().length < 2) return null;
+  const raiz = (w: string) => w.replace(/(es|as|os|a|o|e|s)$/, "");
+  const palabrasT = new Set(t.trim().split(" ").map(raiz));
+  const comunes = new Set(["version", "pack", "plan", "curso", "acceso", "del", "con", "para", "las", "los", "una", "uno"]);
+  const nombradas = ops.filter((o) => {
+    const n = String(o.nombre).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+    if (n && t.includes(` ${n} `)) return true;
+    const propias = n.split(" ").filter((w) => w.length >= 4 && !comunes.has(w) && !ops.some((x) => x.id !== o.id && String(x.nombre).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").includes(w)));
+    if (propias.some((w) => palabrasT.has(raiz(w)))) return true;
+    const precios = [o.precio, o.precio_oferta].filter((x) => x != null).map((x) => String(Number(x)));
+    return precios.some((pr) => new RegExp(`(^|[^0-9])${pr}([^0-9]|$)`).test(t) && !ops.some((x) => x.id !== o.id && String(x.precio) === pr));
+  });
+  return nombradas.length === 1 ? nombradas[0] : null;
+}
+
 // ── Variantes (talla, color…) ──
 type Variante = NonNullable<EntradaCerebro["variantes"]>[number];
 const nzV = (x: string) => String(x ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -249,6 +342,10 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       const pedido = limpiaZonaTxt(String(args?.lugar ?? ""));
       if (pre && pedido && limpiaZonaTxt(pre.lugar).includes(pedido) && limpiaZonaTxt(pre.lugar) !== pedido) return pre.res;
       const r = coberturaEnvio(String(args?.lugar ?? ""), e.neg) as any;
+      // Lugar AMBIGUO (Chucuito del Callao / de Puno): la guardia exige preguntar cuál es (ronda 14, 6-dic: supuso «si es
+      // Chucuito del Callao…» y siguió con precios). Si se resuelve en este turno, deja de estar pendiente.
+      if (r?.tipo === "ambiguo") (st as any).lugarAmbiguo = (r.opciones ?? []).map((o: any) => String(o.lugar ?? `${o.provincia} (${o.departamento})`));
+      else if (r?.tipo === "lima" || r?.tipo === "provincia") delete (st as any).lugarAmbiguo;
       // Envío que se cobra aparte en esa zona (5-dic): que la IA no diga «gratis».
       { const envC = r?.tipo === "lima" || r?.tipo === "provincia" ? Number(e.envioCobro?.[r.tipo as "lima" | "provincia"]) || 0 : 0;
         if (envC > 0 && r.entrega) { r.entrega.envio_gratis = false; r.entrega.envio_costo = envC; st.montos.add(envC); } }
@@ -444,7 +541,30 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       }
       return { ok: true, resumen, siguiente: zona === "lima" ? "Confírmale el pedido con su resumen (producto, total, dirección, día de entrega) y que paga al recibir." : "Confírmale el resumen y llama a pedir_datos_pago para el adelanto." };
     }
+    case "elegir_version": {
+      const ops = verProducto(e.producto, e.neg, e.oferta).opciones as any[];
+      const v = versionDelTexto(ops, String(args?.version ?? ""));
+      if (!v) return { ok: false, nota: `«${args?.version}» no es una versión. Las que hay: ${ops.map((o) => o.nombre).join(", ")}.` };
+      // …y tiene que ser la que ÉL nombró: en su último mensaje o en los dos anteriores (o tocando la opción de una lista).
+      const suyos = [e.mensaje, ...e.historial.filter((t) => t.rol === "cliente").slice(-2).map((t) => t.texto)];
+      if (!suyos.some((x) => versionDelTexto(ops, x)?.id === v.id)) {
+        return { ok: false, nota: `El cliente todavía no eligió «${v.nombre}» con sus palabras: pregúntale cuál prefiere.` };
+      }
+      st.ficha.opcion = { valor: v.nombre, fuente: "cliente" };
+      st.anoto = true;
+      const pr = Number((v as any).precio_oferta ?? v.precio);
+      st.montos.add(pr);
+      return { ok: true, version: v.nombre, precio: pr, nota: "Anotada. Si ya quiere comprar, llama a pedir_datos_pago en este mismo turno." };
+    }
     case "pedir_datos_pago": {
+      if (esDigitalE(e)) {
+        // Digital: con la versión ya elegida (o una sola), el sistema manda «Son S/ X» y los números. Sin versión, no.
+        const ops = verProducto(e.producto, e.neg, e.oferta).opciones as any[];
+        const elegida = ops.length === 1 ? ops[0] : ops.find((o) => o.nombre === st.ficha.opcion?.valor);
+        if (!elegida) return { ok: false, nota: `Todavía no eligió la versión: pregúntale cuál quiere (${ops.map((o) => `${o.nombre} ${dinero("S/", o.precio_oferta ?? o.precio)}`).join(" o ")}) antes de mandarle los datos.` };
+        if (!st.acciones.some((a) => a.tipo === "pedir_datos_pago")) st.acciones.push({ tipo: "pedir_datos_pago", datos: { version: elegida.nombre } });
+        return { ok: true, nota: "Listo: el sistema le manda el monto y los datos de pago justo debajo de tu mensaje. Tu mensaje: confirma en una línea lo que se lleva y pídele la captura del pago. No escribas números, titulares ni «están arriba»." };
+      }
       if (st.ficha.zona?.valor === "lima") return { ok: false, nota: "En Lima se paga al recibir: no se mandan datos de pago." };
       if (!st.pedido) return { ok: false, nota: "Primero crea el pedido (crear_pedido)." };
       if (e.modo === "motor" && !e.esperandoAdelanto) return { ok: false, nota: "El adelanto ya está pagado o el pedido no espera pago: no hay datos que mandar." };
@@ -475,6 +595,29 @@ function normDir(s: string): string {
 }
 function revisar(texto: string, st: { e: EntradaCerebro; ficha: FichaCliente; montos: Set<number>; acciones: Accion[]; vistas?: string[]; anoto?: boolean; ultimaCiudad?: string; nombresVistos?: string[] }): string[] {
   const v: string[] = [];
+  // ❓ Una sola pregunta por mensaje (regla 3). Medido 6-dic: «¿Quieres que te cuente las versiones? *¿Cuál te queda
+  // mejor?*» — dos preguntas seguidas, la segunda copiada del ejemplo de negritas del prompt.
+  if ((texto.match(/¿[^¿?]{2,}\?/g) ?? []).length >= 2) {
+    v.push("Hiciste más de una pregunta. Deja UNA sola, la que más ayuda a avanzar, al final del mensaje.");
+  }
+  // 🗺️ Lugar ambiguo sin preguntar de cuál es (ver cobertura_envio): no se supone ni se sigue con precios.
+  {
+    const amb: string[] = (st as any).lugarAmbiguo ?? [];
+    if (amb.length && (!/\?/.test(texto) || /^\s*🔹/mu.test(texto) || /(?<![\p{L}])si\s+es\s+(el|la|de|del)?\s*\p{L}/iu.test(texto))) {
+      v.push(`Su lugar se puede leer de varias formas (${amb.join(" · ")}): tu ÚNICA pregunta tiene que ser de cuál es, nombrando las opciones. No supongas («si es…») ni sigas con precios todavía.`);
+    }
+  }
+  // 💳 Digital: prometer los datos o pedir la captura sin que el sistema los mande deja al cliente sin número (la
+  // familia «el motor calla y la IA promete»). Respaldo de la regla 1 del prompt (6-dic).
+  if (esDigitalE(st.e)) {
+    const pidio = st.acciones.some((a) => a.tipo === "pedir_datos_pago");
+    if (!pidio && !st.e.datosPagoEnviados && /(te\s+(paso|env[ií]o|mando|dejo|comparto)\s+(los\s+|el\s+)?(datos|n[uú]mero|yape|plin|cuenta)|(abajo|aqu[ií])\s+(te\s+)?(van|est[aá]n|tienes|dejo)\s+los\s+datos|m[aá]ndame\s+(la\s+|tu\s+)?(captura|foto|comprobante))/i.test(texto)) {
+      v.push("Prometiste los datos de pago o pediste la captura sin llamar a pedir_datos_pago. Si ya quiere comprar (y eligió versión), llama a pedir_datos_pago ahora; si no, quita esa frase.");
+    }
+    if (/(est[aá]n|los\s+tienes|te\s+los\s+(pas[eé]|mand[eé]))\s+(m[aá]s\s+)?arriba/i.test(texto)) {
+      v.push("No digas que los datos están arriba: si los pide, llama a pedir_datos_pago y se le reenvían.");
+    }
+  }
   // 🚚 Envío que se cobra aparte: si ya sabemos su zona y cuántas quiere, el total que se le dice tiene que llevar el
   // envío (5-dic, batería de variantes: «1 lámpara por S/ 79» en Surco, con S/ 10 de envío → eran S/ 89).
   {
@@ -688,7 +831,16 @@ async function llamar(e: EntradaCerebro, messages: any[], conHerramientas: boole
 export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebro> {
   (e as any)._t0 = Date.now();   // reloj del turno (ver TOPE_TURNO_MS)
   const st = { e, ficha: { ...e.ficha } as FichaCliente, acciones: [] as Accion[], montos: new Set<number>(), pedido: !!e.pedidoCreado, vistas: [] as string[], anoto: false, ultimaCiudad: "", nombresVistos: [] as string[] };
+  for (const m of e.montosExtra ?? []) if (Number.isFinite(Number(m))) st.montos.add(Number(m));
   const trazas: string[] = [];
+  // (6-dic) Digital: en qué va la venta, para la nota de cada turno (en vez de «qué datos faltan»).
+  const estadoDigital = () => {
+    const ops = verProducto(e.producto, e.neg, e.oferta).opciones as any[];
+    const elegida = ops.length === 1 ? ops[0] : ops.find((o) => o.nombre === st.ficha.opcion?.valor);
+    return `(dato interno) ${elegida ? `versión: ${elegida.nombre} (${dinero("S/", elegida.precio_oferta ?? elegida.precio)})` : "todavía NO eligió versión"}` +
+      ` · datos de pago: ${e.datosPagoEnviados ? "ya se le mandaron (si los pide de nuevo, pedir_datos_pago)" : "todavía no se le mandaron"}` +
+      (e.notaMotor ? ` · ${e.notaMotor}` : "");
+  };
   const fichaTexto = () => Object.keys(st.ficha).length
     ? Object.entries(st.ficha).map(([k, v]) => `${k}: ${v.valor}${v.fuente === "supuesto" ? " (supuesto, confírmalo)" : ""}`).join(" · ")
     : "(vacía)";
@@ -727,7 +879,7 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
   // 🧾 Antes de contestar: lo que el cliente DIO en este mensaje queda anotado, aunque la IA principal se olvide de
   // llamar a anotar_ficha (4-dic, Probar de Rodrigo: «2 unidades» → «anoté 2 unidades» sin anotarlo → «¿quieres 2?» →
   // «si ya te dije 2 unidades, ¿qué no entiendes?»). Lo decide una IA (no una lista de palabras) y se valida igual.
-  if (!st.pedido) {
+  if (!st.pedido && !esDigitalE(e)) {   // (digital: no hay cantidad ni datos que leer)
     try {
       const ult = [...e.historial].reverse().find((t) => t.rol === "bot")?.texto ?? "";
       const dx = await extraerDatos(e, ult);
@@ -784,7 +936,7 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
   // traen?» o «la victoria, chiclayo» la IA a veces no llamaba a cobertura_envio — tomó San Borja como «referencia» y
   // preguntó «¿Lima o provincia?»). Solo si todavía no se sabe su zona, con mensajes cortos, y solo si el padrón/la lista
   // de reparto lo reconoce como lugar (no es una lista de palabras: es la misma herramienta que usaría la IA).
-  if (!st.pedido && (!st.ficha.zona || (st.ficha.zona.valor === "provincia" && !st.ficha.ciudad)) && e.mensaje.trim().split(/\s+/).length <= 9) {
+  if (!st.pedido && !esDigitalE(e) && (!st.ficha.zona || (st.ficha.zona.valor === "provincia" && !st.ficha.ciudad)) && e.mensaje.trim().split(/\s+/).length <= 9) {
     const seg = e.mensaje.split(/[?¿!.]/)[0].trim();
     const sinPre = (x: string) => x.replace(/^\s*(hola[,\s]*)?(soy|vivo|estoy|somos|es|ser[ií]a|mejor)?\s*(de|en|desde|por|para|a)?\s+/i, "").trim();
     // (primero SIN el «de»: «de junin» resolvía como lugar y la ciudad quedaba «de junin» — batería 5-dic)
@@ -863,7 +1015,7 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
     // 💳 El adelanto, UNA vez y antes de que dé sus datos (4-dic, Rodrigo: «¿en algún momento le informa sobre el
     // adelanto?» — tras acortar todo, se enteraba recién después de dar nombre, celular y DNI).
     ...(avisoAdelanto ? [{ role: "system", content: avisoAdelanto }] : []),
-    { role: "system", content: `Ficha del cliente ahora (ya incluye lo que dio en su último mensaje): ${fichaTexto()}${"" /* (5-dic) */}${st.pedido ? (e.esperandoAdelanto ? " · PEDIDO YA CREADO y FALTA QUE PAGUE EL ADELANTO: los datos de pago YA se le mandaron arriba (no le ofrezcas mandarlos; si los pide de nuevo, pedir_datos_pago). El pedido NO está confirmado hasta que pague: si escribe, recuérdale con cariño que mande la captura del adelanto." : " · PEDIDO YA CREADO") : ` · ${faltanTexto()}`}${avisoDatos} · LO PRIMERO: responde lo que te preguntó en su último mensaje (con el dato concreto) y recién después avanza la venta.` },
+    { role: "system", content: `Ficha del cliente ahora (ya incluye lo que dio en su último mensaje): ${fichaTexto()}${"" /* (5-dic) */}${st.pedido ? (e.esperandoAdelanto ? " · PEDIDO YA CREADO y FALTA QUE PAGUE EL ADELANTO: los datos de pago YA se le mandaron arriba (no le ofrezcas mandarlos; si los pide de nuevo, pedir_datos_pago). El pedido NO está confirmado hasta que pague: si escribe, recuérdale con cariño que mande la captura del adelanto." : " · PEDIDO YA CREADO") : ` · ${esDigitalE(e) ? estadoDigital() : faltanTexto()}`}${avisoDatos} · LO PRIMERO: responde lo que te preguntó en su último mensaje (con el dato concreto) y recién después avanza la venta.` },
     { role: "user", content: e.mensaje },
   ];
   // La conversación con herramientas: la usan la respuesta y también las correcciones (4-dic: corrigiendo SIN
