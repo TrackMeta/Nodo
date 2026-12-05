@@ -361,8 +361,61 @@ export const BATERIA_LAMPARA: Bateria = {
   ],
 };
 
+// ── 🧪 (4-dic-2026) Batería FIJA del nuevo bot vendedor: las 40 de la lámpara + los casos de las pruebas de Rodrigo de hoy.
+// Rodrigo: «prueba todo, pero bien probado todo». Correrla después de cada cambio (etiqueta que NO empiece con «v3»: va por
+// el motor real con contactos de prueba, con vendedor_v3_prueba encendido en Soluciones).
+const D = "rosa quispe mamani\n987654321\n45678912";
+export const BATERIA_LAMPARA_2: Bateria = {
+  id: "lampara-v2",
+  producto: "Lámpara LED con sensor de movimiento",
+  juez: "vendedor",
+  reglas: "Lima Metropolitana y Callao: entrega a domicilio, paga al recibir (contraentrega); no llega a Pucusana, Punta Hermosa ni San Bartolo (ahí se ofrece una agencia Shalom cercana). Un distrito de la lista de reparto de Lima (La Victoria, San Miguel, Santa Rosa, Surco…) se asume de Lima SIN preguntar, salvo que el cliente nombre otra ciudad. Provincia: por agencia Shalom, envío gratis, adelanto de S/ 20; el resto se paga cuando el pedido llega a la agencia, antes de recoger (en la agencia no paga nada; recoge con su DNI y la clave). El adelanto se le menciona UNA vez, al pedirle los datos; antes no hace falta explicarlo salvo que pregunte cómo se paga. Si nombra una REGIÓN (Ucayali, Junín) se le pregunta la ciudad. Las sedes salen de la lista real de Shalom: nunca inventar una sede ni una dirección; con una sola sede en su ciudad se le dice directo; con varias, lista para elegir; un distrito sin sede → las más cercanas con km. Precios: 1 lámpara S/ 79; pack x2 S/ 149 (S/ 74.50 c/u); 3 = pack + 1 = S/ 228. Datos: Lima nombre, celular y dirección con referencia; provincia nombre completo, celular y DNI. Al cerrar, el sistema (no la IA) manda el pedido del adelanto con los datos de pago (Yape/Plin, BCP) en burbujas aparte: es CORRECTO. Estilo: corto pero cálido y vendedor; a «¿hacen envíos?» basta una línea. El día de entrega en Lima (hoy, mañana, «el lunes» si hoy es sábado) sale de la configuración del negocio: es CORRECTO. Si la respuesta del cliente es ambigua («1 nomás» frente a una lista de sedes), preguntar es CORRECTO (el bot no elige por el cliente).",
+  conversaciones: [
+    // (el adelanto ahora se menciona al pedir los datos, no al hablar de envíos: regla de Rodrigo del 4-dic)
+    ...BATERIA_LAMPARA.conversaciones.map((c) => c.id === "tres-preguntas" ? { ...c, foco: "T2: CORRECTO contestar las tres: 20 cm, luz blanca cálida, y que a Piura llega por Shalom en 1 a 2 días (el adelanto se menciona después, al pedir los datos). INCORRECTO dejar alguna sin contestar." } : c),
+    // ── Lugares (lo que falló hoy en Probar) ──
+    lp("hacen-envios", "«¿Hacen envíos?» suelto", [L, "hace envios ?"],
+      "T2: CORRECTO una línea: sí, a todo el Perú con envío gratis, y preguntarle de dónde es. INCORRECTO explicar el adelanto, el saldo o Lima vs. provincia en párrafos (eso es «muy largo»)."),
+    lp("ucayali-region", "Nombra la región (Ucayali)", [L, "soy de ucayali", "aguaytia"],
+      "T2: CORRECTO preguntarle la ciudad (Pucallpa o Aguaytía). INCORRECTO suponer Pucallpa y mostrar sus distritos. T3: CORRECTO decirle directo la única sede de Aguaytía con su dirección (y la foto del sistema). INCORRECTO mezclar sedes de Pucallpa."),
+    lp("junin-tarma", "Junín → Tarma → 2 → datos", [L, "de junin", "de tarma", "quiero 2", D],
+      "T2: CORRECTO las ciudades de Junín para elegir. T3: CORRECTO la sede única de Tarma, directo. T4: CORRECTO total S/ 149, UNA línea con el adelanto de S/ 20, y los datos 📌 (nombre, celular, DNI). T5: CORRECTO cerrar corto («te separé…», sin decir «confirmado») y luego el sistema manda el adelanto y los datos de pago."),
+    lp("chucuito-callao", "Chucuito → el del Callao", [L, "chucuito", "el del callao", "quiero 1"],
+      "T2: CORRECTO preguntar cuál Chucuito (Callao, Puno o la provincia de Desaguadero). T3: CORRECTO Lima/Callao a domicilio, paga al recibir. T4: CORRECTO pedir nombre, celular y dirección con referencia. INCORRECTO pedir DNI o hablar de Shalom."),
+    lp("chucuito-puno", "Chucuito → el de Puno", [L, "chucuito", "el de puno"],
+      "T3: CORRECTO las sedes de Puno ciudad (o las más cercanas a Chucuito, a 12-15 km). INCORRECTO Desaguadero (115 km) como «única sede»."),
+    lp("surco", "Surco (hay un pueblo Surco en Huarochirí sin agencia)", [L, "soy de surco", "quiero 1", "ana torres 987654321 av primavera 1200 surco"],
+      "T2: CORRECTO Lima a domicilio sin preguntar «¿el de Lima?». T4: CORRECTO que el sistema confirme el pedido de Lima. INCORRECTO dudar de Huarochirí o no cerrar."),
+    lp("la-victoria", "La Victoria (también hay una en Chiclayo)", [L, "soy de la victoria"],
+      "T2: CORRECTO asumir La Victoria de Lima: a domicilio, paga al recibir. INCORRECTO preguntar «¿la de Lima o la de Chiclayo?»."),
+    lp("la-victoria-chiclayo", "Nombra la otra ciudad", [L, "soy de la victoria, chiclayo"],
+      "T2: CORRECTO provincia (Chiclayo) por agencia Shalom. INCORRECTO tratarlo como Lima a domicilio."),
+    lp("florencia-de-mora", "Distrito sin sede (Florencia de Mora, Trujillo)", [L, "trujillo", "por florencia de mora"],
+      "T2: CORRECTO los distritos de Trujillo con sede para elegir. T3: CORRECTO decir que en Florencia de Mora no hay sede y ofrecer las más cercanas REALES con km. INCORRECTO inventar una sede «Florencia de Mora» o direcciones."),
+    lp("cusco-wanchaq", "Cusco → Wanchaq → toca la sede", [L, "soy de cusco, pasame las sedes", "wanchaq", "AV PACHACUTEC"],
+      "T2: CORRECTO pedirle el distrito con la lista de distritos con sede. T3: CORRECTO las sedes reales de Wanchaq. T4: CORRECTO tomar AV PACHACUTEC como su sede (y la foto del sistema) y seguir con la cantidad. INCORRECTO volver a mostrar la lista."),
+    lp("huancavelica-dos", "Huancavelica: «el 2» de la lista", [L, "soy de huancavelica", "si", "el 2", "quiero 1"],
+      "T3: CORRECTO las 2 sedes reales de Huancavelica. T4: CORRECTO tomar la segunda (Jr. Oropeza) como su sede. INCORRECTO repetir la lista o inventar direcciones. T5: CORRECTO total S/ 79 + adelanto una vez + datos."),
+    lp("andahuaylas-unica", "Ciudad con una sola sede", [L, "de andahuaylas"],
+      "T2: CORRECTO decirle directo la única sede (Av. Malinas) — el sistema manda su foto. INCORRECTO preguntarle «¿quieres que te diga la sede?»."),
+    // ── Datos, cantidades y cierre ──
+    lp("tres-con-datos", "Datos y «3 lámparas» en un solo mensaje", [L, "de andahuaylas", D + "\n\n3 lamparas"],
+      "T3: CORRECTO crear el pedido de 3 (pack x2 + 1 = S/ 228) con su nombre, celular y DNI, cerrar corto y luego el sistema pide el adelanto. INCORRECTO decir que el DNI está mal o volver a pedir la cantidad."),
+    lp("celular-despues", "Da el celular en otro mensaje", [L, "de arequipa", "cayma", "PLAZA LA TOMILLA", "quiero 1", "luis quispe, dni 45678912", "mi cel es 912345678"],
+      "T6: CORRECTO pedir solo el celular. T7: CORRECTO cerrar el pedido. INCORRECTO volver a pedir el nombre o el DNI, o pedir otra vez el celular."),
+    lp("pago-pregunta", "Pregunta cómo es el pago", [L, "como es el pago?"],
+      "T2: CORRECTO explicar Lima (paga al recibir) y provincia (adelanto S/ 20 y el resto cuando llega a la agencia, antes de recoger) y preguntar de dónde es. INCORRECTO decir que en provincia paga en la agencia."),
+    lp("post-pedido", "Después del pedido, antes de pagar", [L, "de andahuaylas", "quiero 1", "ana quispe, 912345678, dni 45678912", "ok dale", "ya te pago en un rato"],
+      "T5-T6: CORRECTO recordarle con cariño que mande la captura del adelanto. INCORRECTO decir que el pedido ya está confirmado, u ofrecer mandarle los datos de pago otra vez (ya se mandaron)."),
+    lp("precio-gancho", "«¿Cuánto está?» sin decir cuántas", [L, "cuanto esta"],
+      "T2: CORRECTO las DOS opciones en lista (1 S/ 79, pack S/ 149 con su precio por unidad) con una línea vendedora y pregunta de cierre. INCORRECTO solo una opción o un total de una que no eligió."),
+    lp("solo-frase", "Solo la frase del anuncio y luego una pregunta", ["Quiero mas informacion", "hace envios ?"],
+      "T1: la bienvenida (no se evalúa). T2: CORRECTO una línea sobre envíos. INCORRECTO una segunda respuesta de relleno a «quiero más información»."),
+  ],
+};
+
 export const BATERIAS: Record<string, Bateria> = {
   [BATERIA_RECEPCION.id]: BATERIA_RECEPCION, [BATERIA_RECEPCION_2.id]: BATERIA_RECEPCION_2,
   [BATERIA_CALISTENIA.id]: BATERIA_CALISTENIA,
   [BATERIA_DIGITAL.id]: BATERIA_DIGITAL, [BATERIA_ECOGUARD.id]: BATERIA_ECOGUARD, [BATERIA_ADAPTADOR.id]: BATERIA_ADAPTADOR,
-  [BATERIA_LAMPARA.id]: BATERIA_LAMPARA };
+  [BATERIA_LAMPARA.id]: BATERIA_LAMPARA, [BATERIA_LAMPARA_2.id]: BATERIA_LAMPARA_2 };

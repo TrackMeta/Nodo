@@ -24787,7 +24787,11 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
     else { const t = limpiaCliente(textoDe(m)); if (t) historial.push({ rol: "cliente", texto: t }); }
   }
   const delTurno = filas.slice(ultOut + 1).filter((m) => m?.direction === "in").map((m) => limpiaCliente(textoDe(m))).filter(Boolean);
-  const mensaje = String(ctx.last_input ?? "").trim() ? limpiaCliente(String(ctx.last_input)) || delTurno.join("\n") : delTurno.join("\n");
+  // La frase del anuncio se calla solo si la bienvenida ya la contestó (llegó ANTES de la última respuesta del bot). Si
+  // llega DESPUÉS («Hola» → bienvenida → «quiero más información»), se contesta: si no, quedaba en el aire (batería 5-dic).
+  const crudoTurno = filas.slice(ultOut + 1).filter((m) => m?.direction === "in").map((m) => textoDe(m)).filter((x) => x && !/^\[mand[oó]/.test(x));
+  const mensaje = (String(ctx.last_input ?? "").trim() ? limpiaCliente(String(ctx.last_input)) || delTurno.join("\n") : delTurno.join("\n"))
+    || (ultOut >= 0 ? crudoTurno.join("\n") : "");
   // Solo escribió la palabra clave / la frase del anuncio: la bienvenida ya es la respuesta (regla de Rodrigo). Antes
   // esto era un error y contestaba el motor viejo con un «¡Perfecto! Te aclaro cualquier duda…» de relleno (Probar 4-dic).
   if (!mensaje) {
@@ -24961,8 +24965,10 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
   for (const b of burbujas) if (b) await emit(db, run, { text: b, _noTpl: true }, ctx);
   if (fichaUrl) {
     const ag = sedeDeLaLista(nuevo("sede"), nuevo("ciudad") || String(ctx.ciudad ?? ""));
-    const ref = String((ag as any)?.ref ?? (ag as any)?.dir ?? "").trim();
-    const cap = `📍 Esta es la sede donde lo recoges: *${ag?.l ?? nuevo("sede")}*${ref ? `\n_${ref.toLowerCase().replace(/^./, (x) => x.toUpperCase())}_` : ""}\nLo recoges con tu DNI y la clave que te paso por acá; en la agencia no pagas nada.`;
+    let ref = String((ag as any)?.ref ?? (ag as any)?.dir ?? "").trim();
+    // Shalom trae algunas referencias cortadas («…esquina con calle oropeza (barrio»): sin el paréntesis abierto no se ve rota.
+    if ((ref.match(/\(/g) ?? []).length > (ref.match(/\)/g) ?? []).length) ref = ref.slice(0, ref.lastIndexOf("(")).trim().replace(/[,;:\-–]+$/, "").trim();
+    const cap = `📍 Esta es la sede donde lo recoges: *${ag?.l ?? nuevo("sede")}*${ref ? `\n_${ref.toLowerCase().replace(/^./, (x) => x.toUpperCase())}_` : ""}\nLo recoges con tu DNI y la clave que te paso cuando llegue a la agencia; ahí no pagas nada.`;
     await emit(db, run, { media_url: fichaUrl, media_kind: "image", caption: cap, _noTpl: true }, ctx);
     delete (run.vars as any)._ficha_sede;   // ya salió: que no se repita al crear el pedido
     await logEvent(db, run.channel_id, run.contact_id, "nota", "🖼️ Ficha de la sede enviada", "Al elegir la sede (cerebro v3)").catch(() => {});

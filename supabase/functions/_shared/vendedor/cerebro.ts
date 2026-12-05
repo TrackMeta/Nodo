@@ -13,6 +13,7 @@
 // valida y marca los datos completos.
 // ═════════════════════════════════════════════════════════════════
 import { agenciaExacta, agenciasParaOfrecer } from "../shalom-agencias.ts";
+import { provinciasDeDistrito } from "../distritos-peru.ts";
 import { agencias, calcularTotal, esRegion, listaDeSedes, sedeDeLaLista, coberturaEnvio, type NegocioCtx, type OfertaCtx, type ProductoCtx, resumenEnvios, verProducto } from "./herramientas.ts";
 
 export type Fuente = "cliente" | "supuesto";
@@ -63,7 +64,7 @@ function sistema(e: EntradaCerebro): string {
   const envios = resumenEnvios(e.neg);
   return [
     `Eres el vendedor por WhatsApp de «${e.negocio.nombre}», una tienda peruana. Vendes: ${p.nombre}.`,
-    `Hablas como un buen vendedor peruano: cálido, seguro, cercano, en tuteo («tú», nunca «vos»), con un poco de floreo vendedor. Mensajes cortos pero con calidez: nada de párrafos explicando lo que no preguntó, y tampoco respuestas secas de una lista sola (4-dic, Rodrigo: «antes muy largos, ahora muy cortos»). No digas «anoté» ni «queda anotado»: confirma con naturalidad. ${reglaEstilo(e)}`,
+    `Hablas como un buen vendedor peruano: cálido, seguro, cercano, en tuteo («tú», nunca «vos»), con un poco de floreo vendedor. Mensajes cortos pero con calidez: nada de párrafos explicando lo que no preguntó, y tampoco respuestas secas de una lista sola (4-dic, Rodrigo: «antes muy largos, ahora muy cortos»). No digas «anoté» ni «queda anotado»: para confirmar un dato dilo directo («Perfecto, recoges en *SEDE*», «Listo, son 2 por *S/ 149*»). ${reglaEstilo(e)}`,
     // (4-dic, Rodrigo: «mucha explicación… los precios debe explicarlo más bonito… pedir los datos más bonito»)
     "Precios: una línea cálida antes de la lista; la lista, una línea por opción: «🔹 *NOMBRE DE LA OPCIÓN* — S/ PRECIO» y ⭐ al final de la que más conviene (con su precio por unidad entre paréntesis); y después UNA línea vendedora corta con el beneficio de llevar más (cuánto ahorra o para qué le sirve la otra) y la pregunta de cierre. Un total: «*S/ TOTAL*» en negrita. Montos con dos decimales cuando no son enteros (S/ 74.50, nunca S/ 74.5).",
     "Si pregunta el precio («¿cuánto está?», «precio?») sin decir cuántas quiere, muéstrale TODAS las opciones en esa lista: no calcules el total de una que él no eligió.",
@@ -93,7 +94,7 @@ function sistema(e: EntradaCerebro): string {
     "Si pregunta cuánto demora sin decir de dónde es, dale los dos plazos en UNA línea (Lima y provincia, de la sección Envíos y pagos) y pregúntale de dónde es.",
     "Si solo pregunta si hacen envíos (sin preguntar demora ni pago), contesta en UNA línea: sí, a todo el Perú y con envío gratis (si lo es), y pregúntale de dónde es. Nada de Lima vs. provincia, adelanto, saldo ni cómo se paga hasta que sepas su zona o te lo pregunte.",
     "Cuando ya sabes su ciudad de provincia, muéstrale de una vez sus sedes (o las más cercanas) con agencias: no le preguntes «¿quieres que te las muestre?».",
-    "Sedes de Shalom: sigue lo que diga la herramienta agencias (1 sede: díselo directo; pocas: todas, una línea cada una; muchas: pregúntale su distrito o una referencia y dale las más cercanas). Cuando la herramienta devuelva distritos, nómbrale en una línea los distritos que tienen sede para que elija (sin decir cuántas sedes hay en total). Si pide ver las sedes, llama agencias con todas=true. Nunca una lista gigante. La sede la elige el CLIENTE: no la anotes hasta que escoja una.",
+    "Sedes de Shalom: sigue lo que diga la herramienta agencias (1 sede: díselo directo; pocas: todas, una línea cada una; muchas: pregúntale su distrito o una referencia y dale las más cercanas). Cuando la herramienta devuelva distritos, nómbrale en una línea los distritos que tienen sede para que elija (sin decir cuántas sedes hay en total). Si pide ver las sedes, llama agencias con todas=true (si dice que no ve la lista, vuélvesela a mostrar como lista). Nunca una lista gigante. La sede la elige el CLIENTE: no la anotes hasta que escoja una.",
     // (4-dic, Rodrigo: «¿manda ese recuadro para elegir la sede como botones?») Con este formato el motor convierte las
     // líneas en la LISTA de WhatsApp («Ver agencias» / «Ver distritos»), entre 2 y 10.
     "Formato de las listas para elegir (de 2 a 10): una línea por opción, así y sin números: «📍 *NOMBRE* — dirección o referencia corta» (NOMBRE tal cual lo da la herramienta: el nombre de la sede, o el del distrito si le das a elegir distritos; en distritos no pongas el guion). Arriba, en una línea, lo que tiene que elegir (si son distritos, que diga «distrito»). WhatsApp le muestra un botón para tocar su opción.",
@@ -110,7 +111,7 @@ function sistema(e: EntradaCerebro): string {
     envios.lima,
     envios.provincia,
     envios.no_llega_a.length ? `El reparto a domicilio NO llega a: ${envios.no_llega_a.join(", ")} (ahí se ofrece recoger en una agencia Shalom cercana).` : "",
-    "En provincia el cliente NO paga nada en la agencia: el saldo se paga cuando el pedido ya llegó a la agencia, antes de recoger, y recién ahí se le da la clave. Nunca digas que el saldo se paga en la agencia o al recoger (no hace falta repetir «por el chat»).",
+    "En provincia NO hay entrega a domicilio: si pide que se lo lleven a su casa, dile con claridad que le llega a una agencia Shalom cerca y ahí lo recoge (no empieces con «sí»). " + "En provincia el cliente NO paga nada en la agencia: el saldo se paga cuando el pedido ya llegó a la agencia, antes de recoger, y recién ahí se le da la clave. Nunca digas que el saldo se paga en la agencia o al recoger (no hace falta repetir «por el chat»).",
     e.negocio.texto ? `\n## Sobre el negocio\n${e.negocio.texto.slice(0, 1500)}` : "",
     "",
     "Si quieres mandar dos burbujas separadas, sepáralas con una línea que diga solo ---. Como máximo dos.",
@@ -153,8 +154,8 @@ function faltanPara(ficha: FichaCliente): string {
   const req = zona === "lima" ? ["distrito", "direccion", "nombre", "celular", "cantidad"] : zona === "provincia" ? ["ciudad", "sede", "nombre", "celular", "dni", "cantidad"] : ["zona"];
   const faltan = req.filter((k) => !f(k));
   return faltan.length
-    ? `para el pedido falta: ${faltan.join(", ")} (no pidas nada más${zona === "provincia" ? "; en provincia no se pide dirección" : ""})`
-    : "YA ESTÁN TODOS LOS DATOS: si el cliente quiere comprar, llama a crear_pedido ahora (nunca digas «en proceso» sin crearlo y no pidas más datos).";
+    ? `(dato interno) para cerrar el pedido todavía falta: ${faltan.join(", ")}; pídelo cuando toque, sin pedir otros datos${zona === "provincia" ? " (en provincia no se pide dirección)" : ""}`
+    : "(dato interno) YA ESTÁN TODOS LOS DATOS: si el cliente quiere comprar, llama a crear_pedido ahora (nunca digas «en proceso» sin crearlo y no pidas más datos).";
 }
 const limpiaZonaTxt = (s: string) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 const soloDig = (s: string) => String(s ?? "").replace(/\D/g, "");
@@ -181,6 +182,11 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
   };
   switch (nombre) {
     case "cobertura_envio": {
+      // Si el lugar ya se resolvió ENTERO desde su mensaje y la IA consulta solo un pedazo («la victoria» de «la victoria,
+      // chiclayo» → Lima), vale el entero (batería fija 5-dic: le ofreció Lima a domicilio Y Chiclayo por Shalom).
+      const pre = (st as any).coberturaPre;
+      const pedido = limpiaZonaTxt(String(args?.lugar ?? ""));
+      if (pre && pedido && limpiaZonaTxt(pre.lugar).includes(pedido) && limpiaZonaTxt(pre.lugar) !== pedido) return pre.res;
       const r = coberturaEnvio(String(args?.lugar ?? ""), e.neg) as any;
       // Las ciudades/opciones que devuelve (región, nombre repetido) son nombres válidos para una lista «📍 *…*».
       for (const o of (r?.opciones ?? [])) st.nombresVistos?.push(String(o?.usar ?? ""), String(o?.lugar ?? ""), String(o?.provincia ?? ""));
@@ -209,12 +215,18 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
         // que te diga las sedes?» en vez de mostrarlas). Una vuelta menos, además.
         const ra: any = ejecutar("agencias", { ciudad: r.lugar }, st);
         r.sedes_para_mostrar = ra;
-        if (e.modo === "motor") r.nota = "Dile solo que le llega por agencia Shalom" + (e.neg.entregas?.envio_gratis !== false ? " con envío gratis" : "") + " y, en ESTE mismo mensaje, sigue lo de sedes_para_mostrar (muéstralas o pregúntale el distrito, según su nota). No preguntes si las quiere ver. No expliques el adelanto, el saldo ni el plazo salvo que te lo pregunte.";
+        if (e.modo === "motor") r.nota = "Dile solo que le llega por agencia Shalom" + (e.neg.entregas?.envio_gratis !== false ? " con envío gratis" : "") + " y, en ESTE mismo mensaje, sigue lo de sedes_para_mostrar (muéstralas o pregúntale el distrito, según su nota). No preguntes si las quiere ver. No expliques el adelanto ni el saldo salvo que te lo pregunte." + (r?.entrega?.plazo ? ` Si preguntó cuánto demora, contéstale: llega a la agencia en ${r.entrega.plazo}.` : "");
       }
       return r;
     }
     case "agencias": {
       const ciudad = String(args?.ciudad ?? st.ficha.ciudad?.valor ?? "");
+      // Tras «es la región / hay varios», no se buscan sedes de una ciudad que el cliente todavía no dijo (batería 5-dic:
+      // «soy de ucayali» → la IA pidió las sedes de Pucallpa por su cuenta).
+      const preA = (st as any).coberturaPre;
+      if (preA?.res?.tipo === "ambiguo" && !st.ficha.ciudad && ciudad && !limpiaZonaTxt(e.mensaje).includes(limpiaZonaTxt(ciudad))) {
+        return { ok: false, nota: "Todavía no te dijo en cuál está: pregúntale primero con las opciones de cobertura_envio." };
+      }
       // Si consultó las agencias sin pasar por cobertura_envio, la zona igual queda anotada (piloto: Arequipa sin zona).
       // …y la CIUDAD también, aunque la zona ya estuviera (4-dic: «soy de Huancavelica» → anotó solo «provincia»; sin
       // ciudad ninguna sede se podía validar y repetía la lista una y otra vez).
@@ -237,6 +249,7 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       }
       // Lo que vio de verdad este turno: la guardia de direcciones lo acepta.
       for (const x of (ra?.sedes ?? [])) st.nombresVistos?.push(String(x?.nombre ?? ""), String(x?.distrito ?? ""));
+      if (["todas", "cercanas", "lista"].includes(ra?.modo) && (ra?.sedes ?? []).length >= 2 && (ra?.sedes ?? []).length <= 10) (st as any).sedesPorMostrar = ra.sedes.map((x: any) => String(x?.nombre ?? ""));
       for (const x of (ra?.distritos ?? [])) st.nombresVistos?.push(String(x?.distrito ?? ""));
       for (const x of (ra?.sedes ?? [])) st.vistas?.push(normDir(`${x?.nombre ?? ""} ${x?.direccion ?? ""} ${x?.referencia ?? ""}`));
       // Cómo mostrarlas para que salga la LISTA de WhatsApp (4-dic: los distritos salían con guiones y sin lista).
@@ -270,7 +283,7 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       }
       for (const [k, v] of Object.entries(datosIn)) {
         const campo = String(k).toLowerCase();
-        if (!(CAMPOS as readonly string[]).includes(campo)) { errores.push(`«${campo}» no es un campo de la ficha`); continue; }
+        if (!(CAMPOS as readonly string[]).includes(campo)) { errores.push(`«${campo}» no es un campo de la ficha (error interno: ignóralo y no se lo comentes al cliente)`); continue; }
         let val = String(v ?? "").trim();
         // DNI y celular: solo el número de 8 / de 9 que empieza con 9, y tiene que estar ESCRITO tal cual por el cliente
         // (4-dic: el lector devolvió «73024297 3» —el 3 de «3 lámparas»— y la IA anotó como DNI «97753335», su celular
@@ -289,6 +302,13 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
         if (campo === "sede" && val) {
           const ciudad = String((args?.datos as any)?.ciudad || st.ficha.ciudad?.valor || st.ultimaCiudad || "");
           const ag = ciudad ? (sedeDeLaLista(val, ciudad) ?? agenciaExacta(val, ciudad)) : null;
+          // …y tiene que ser la que ÉL eligió en este mensaje (batería 5-dic: a un «si» la IA le anotó la primera sede).
+          if (ag && args?.fuente !== "supuesto") {
+            const msgN = normDir(e.mensaje);
+            const palabras = normDir(`${ag.l} ${(ag as any).dir ?? ""}`.replace(/\(.*?\)/g, " ")).split(" ").filter((w) => w.length >= 4 && !/^(shalom|agencia|sede)$/.test(w));
+            const laNombro = sedeDeLaLista(e.mensaje, String((args?.datos as any)?.ciudad || st.ficha.ciudad?.valor || st.ultimaCiudad || ""))?.l === ag.l || palabras.some((w) => msgN.includes(w));
+            if (!laNombro) { errores.push(`El cliente todavía no eligió la sede «${ag.l}» en su mensaje: pregúntale cuál prefiere.`); continue; }
+          }
           if (!ag) {
             let nombres: string[] = [];
             try { nombres = agenciasParaOfrecer(ciudad).map((a) => a.l); } catch { nombres = []; }
@@ -353,7 +373,8 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
 // \b es ASCII: «sé» termina en «é» y \b no la ve como letra → se usa (?![\p{L}\p{N}]) con la bandera u.
 // Solo «sé» CON tilde: «no se preocupe» / «no se puede» no son «no sé».
 // …y no cuando habla de un dato DEL CLIENTE («todavía no sé tu ciudad»): eso es honestidad, no desconocer el producto.
-const RE_NO_SE = /(?<![\p{L}\p{N}])(no\s+(lo\s+)?sé(?![\p{L}\p{N}])(?!\s+(tu|tus|de\s+d[oó]nde|d[oó]nde|en\s+qu[eé]|cu[aá]l\s+es\s+tu|a\s+qu[eé])(?![\p{L}]))|no\s+tengo\s+(esa|ese|la|el)\s+(informaci[oó]n|dato)|ese\s+dato\s+no\s+lo\s+tengo|no\s+cuento\s+con\s+(esa|ese)\s+(informaci[oó]n|dato))/iu;
+const RE_NO_SE = /(?<![\p{L}\p{N}])(no\s+(lo\s+)?sé(?![\p{L}\p{N}])(?!\s+(tu|tus|de\s+d[oó]nde|d[oó]nde|en\s+qu[eé]|cu[aá]l\s+es\s+tu|a\s+qu[eé])(?![\p{L}]))|no\s+tengo\s+(esa|ese|la|el)\s+(informaci[oó]n|dato)|ese\s+dato\s+no\s+lo\s+tengo|no\s+cuento\s+con\s+(esa|ese)\s+(informaci[oó]n|dato)|no\s+(tengo|tenemos|cuento\s+con)\s+(fotos?|videos?|im[aá]genes)(?![\p{L}]))/iu;
+// (+ «no tengo fotos ni videos» — batería fija 5-dic: Rodrigo no quiere ningún «no tengo»)
 const RE_PROMESA = /\b(abajo|aqu[ií]\s+abajo|a\s+continuaci[oó]n)\b[^.\n]{0,25}\b(dejo|paso|env[ií]o|mando|tienes|ves|van|est[aá]n)\b|\bte\s+lo\s+confirmo\s+(luego|despu[eé]s|m[aá]s\s+tarde)\b/i;
 // «No te doy los lúmenes porque no lo indica» (piloto 3-dic): un «no sé» disfrazado.
 const RE_NO_INDICA = /(?<![\p{L}\p{N}])(no\s+(lo\s+|la\s+)?(indica|especifica|menciona|detalla)|no\s+(te\s+)?(puedo\s+dar|doy|tengo)\s+(los|las|el|la|ese|esa|esos|esas)\b[^.\n]{0,20}\b(exact|dato|informaci)|no\s+viene\s+especificad)/iu;
@@ -365,6 +386,29 @@ function normDir(s: string): string {
 }
 function revisar(texto: string, st: { e: EntradaCerebro; ficha: FichaCliente; montos: Set<number>; acciones: Accion[]; vistas?: string[]; anoto?: boolean; ultimaCiudad?: string; nombresVistos?: string[] }): string[] {
   const v: string[] = [];
+  // Repite casi igual su mensaje anterior: el cliente dijo algo nuevo y no se le contestó (ronda 9, 5-dic: «yo solo pago
+  // contraentrega» → la misma lista de distritos otra vez). Mide parecido de palabras, no busca frases; si de verdad pidió
+  // la lista otra vez, la reescritura la vuelve a mostrar.
+  {
+    const ant = [...st.e.historial].reverse().find((t) => t.rol === "bot")?.texto ?? "";
+    const pal = (x: string) => new Set(x.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").match(/[a-z0-9]{3,}/g) ?? []);
+    const a = pal(ant), b = pal(texto);
+    if (a.size >= 8 && b.size >= 8) {
+      let com = 0; for (const w of b) if (a.has(w)) com++;
+      if (com / Math.min(a.size, b.size) >= 0.75) {
+        v.push(`Tu respuesta repite casi igual tu mensaje anterior. Lo PRIMERO es contestar lo que te dijo en su último mensaje («${st.e.mensaje.slice(0, 160)}»); después sigue con la venta. Solo si te pidió ver otra vez la lista, vuélvela a mostrar.`);
+      }
+    }
+  }
+  // Si la herramienta trajo sedes para elegir y todavía no eligió, el mensaje TIENE que mostrarlas (batería 5-dic: «en
+  // Cayma hay 2 sedes, ¿en cuál distrito…?» / «wanchaq» → «dime tu distrito», sin listarlas).
+  {
+    const porMostrar: string[] = (st as any).sedesPorMostrar ?? [];
+    const n = (x: string) => normDir(String(x ?? "").replace(/\(.*?\)/g, " "));
+    if (porMostrar.length >= 2 && !st.ficha.sede && !porMostrar.some((x) => n(texto).includes(n(x)))) {
+      v.push(`Tenías sedes para mostrarle y no las pusiste. Muéstralas en este mensaje, una por línea «📍 *NOMBRE* — referencia»: ${porMostrar.join(" · ")}. No le pidas otra vez el distrito.`);
+    }
+  }
   // Cada «📍 *NOMBRE*» tiene que ser una sede o un distrito REAL de su ciudad (4-dic, Probar de Rodrigo: inventó
   // «📍 *Florencia de Mora* — Av. América Sur» y «📍 *Trujillo* — Av. América Norte», y salieron como botones).
   {
@@ -397,6 +441,20 @@ function revisar(texto: string, st: { e: EntradaCerebro; ficha: FichaCliente; mo
     } else if (!st.ficha.cantidad?.valor && nLista > 0 && (/^\s*\*?(total:?\s*)?\*?S\/\s?\d+(?:[.,]\d{1,2})?\*?\s*$/imu.test(texto) || /(?<![\p{L}])total(?![\p{L}])/iu.test(texto))) {
       v.push("Debajo de la lista de precios pusiste un total suelto, y todavía no eligió cuántas: quítalo.");
     }
+  }
+  // Da por elegida una sede que el cliente no eligió (ronda 7: a un «si» frente a 2 sedes, «Perfecto, recoges en
+  // *HUANCAVELICA*» sin anotar nada). Si no hay sede en la ficha, no se puede afirmar una.
+  if (st.ficha.zona?.valor === "provincia" && !st.ficha.sede && /(?<![\p{L}])(recoges|recoger[aá]s|recogerlo|recogerla)\s+en\s+(la\s+(sede|agencia)\s+)?\*/iu.test(texto)) {
+    v.push("Diste por elegida una sede y el cliente todavía no eligió ninguna: pregúntale cuál prefiere de la lista (no la des por hecha).");
+  }
+  // Sin disculpas ni «me confundí» (regla de Rodrigo; ronda 6: un error interno de la herramienta terminó en «Lamento, me
+  // confundí con un dato» al cliente).
+  if (/(?<![\p{L}])(lamento|lo\s+siento|perd[oó]n|disculp[aeo]|me\s+confund[ií]|me\s+equivoqu[eé])(?![\p{L}])/iu.test(texto)) {
+    v.push("No pidas disculpas ni digas que te equivocaste o te confundiste: escribe directo el mensaje correcto.");
+  }
+  // Preguntó el precio y el mensaje no trae ningún precio (ronda 6: «¿precio?» → «¿quieres 1 o el pack?»).
+  if (/(?<![\p{L}])(precio|precios|cu[aá]nto\s+(est[aá]|cuesta|vale|sale|es))(?![\p{L}])/iu.test(st.e.mensaje) && !/S\/\s?\d/.test(texto)) {
+    v.push("Te preguntó el precio y no lo diste: pon las opciones con su precio (lista 🔹).");
   }
   if (NOMBRES_TOOLS.some((n) => texto.includes(n))) {
     v.push("Escribiste el nombre de una herramienta dentro del mensaje. Las herramientas se LLAMAN, no se escriben: llámala de verdad y deja en el mensaje solo lo que lee el cliente.");
@@ -472,6 +530,7 @@ const ESQUEMA_DATOS = {
 async function extraerDatos(e: EntradaCerebro, ultimoBot: string): Promise<Record<string, unknown>> {
   const model = "gpt-4.1-mini";
   const r = await fetch("https://api.openai.com/v1/chat/completions", {
+    signal: AbortSignal.timeout(12_000),   // ⏱️ el lector es un extra: si tarda, se sigue sin él
     method: "POST",
     headers: { Authorization: `Bearer ${e.apiKey}`, "content-type": "application/json" },
     body: JSON.stringify({
@@ -491,12 +550,20 @@ async function extraerDatos(e: EntradaCerebro, ultimoBot: string): Promise<Recor
 }
 
 // ── Llamada al proveedor ──
+// ⏱️ Tiempos límite (4-dic, auditoría: las llamadas a OpenAI no tenían ninguno). Una llamada colgada dejaba al cliente sin
+// respuesta hasta que la función moría (~150 s). Ahora: 20 s por llamada y 45 s para el turno entero; si se pasa, el
+// error sube a runVendedorV3 y contesta el motor de siempre.
+const TOPE_LLAMADA_MS = 20_000, TOPE_TURNO_MS = 45_000;
 async function llamar(e: EntradaCerebro, messages: any[], conHerramientas: boolean, pedido = false): Promise<any> {
   const model = e.model || "gpt-4.1-mini";
+  const t0 = Number((e as any)._t0) || Date.now();
+  const queda = TOPE_TURNO_MS - (Date.now() - t0);
+  if (queda < 3_000) throw new Error("cerebro: se acabó el tiempo del turno");
   const r = await fetch("https://api.openai.com/v1/chat/completions", {
+    signal: AbortSignal.timeout(Math.min(TOPE_LLAMADA_MS, queda)),
     method: "POST",
     headers: { Authorization: `Bearer ${e.apiKey}`, "content-type": "application/json" },
-    body: JSON.stringify({ model, messages, temperature: 0.6, max_tokens: 700, ...(conHerramientas ? { tools: toolsDe(e, pedido), tool_choice: "auto", parallel_tool_calls: true } : {}) }),
+    body: JSON.stringify({ model, messages, temperature: 0.4, max_tokens: 700, ...(conHerramientas ? { tools: toolsDe(e, pedido), tool_choice: "auto", parallel_tool_calls: true } : {}) }),
   });
   const d = await r.json();
   if (!r.ok) throw new Error(`cerebro ${r.status}: ${JSON.stringify(d?.error ?? d).slice(0, 200)}`);
@@ -506,6 +573,7 @@ async function llamar(e: EntradaCerebro, messages: any[], conHerramientas: boole
 }
 
 export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebro> {
+  (e as any)._t0 = Date.now();   // reloj del turno (ver TOPE_TURNO_MS)
   const st = { e, ficha: { ...e.ficha } as FichaCliente, acciones: [] as Accion[], montos: new Set<number>(), pedido: !!e.pedidoCreado, vistas: [] as string[], anoto: false, ultimaCiudad: "", nombresVistos: [] as string[] };
   const trazas: string[] = [];
   const fichaTexto = () => Object.keys(st.ficha).length
@@ -514,10 +582,38 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
   // Qué falta para el pedido: con todo completo, se le dice que lo cree (examen 3-dic: tenía todos los datos de Lima y
   // escribió «tu pedido está en proceso» sin crearlo).
   const faltanTexto = () => faltanPara(st.ficha);
+  let avisoDatos = "";
+  // 🔢 «el 2» / «la primera» justo después de una lista «📍 *…*»: es la opción de ESA lista, no la cantidad (batería fija
+  // 5-dic, Huancavelica: «el 2» → «Perfecto, 2 lámparas»).
+  {
+    // La lista más reciente de los últimos 3 mensajes del bot (ronda 8: «¿en cuál de las dos sedes?» sin repetir la lista
+    // y «el 2» se leyó como 2 lámparas). Si después salió una lista de PRECIOS (🔹), el número es de esa, no de las sedes.
+    const botsRec = e.historial.filter((t) => t.rol === "bot").slice(-3).reverse();
+    let items: string[] = [];
+    for (const b of botsRec) {
+      if (/^\s*🔹/mu.test(b.texto)) break;
+      const it = [...b.texto.matchAll(/^\s*📍\s*\*([^*\n]+)\*/gmu)].map((m) => m[1].trim());
+      if (it.length >= 2) { items = it; break; }
+    }
+    const ORD: Record<string, number> = { primer: 1, primera: 1, primero: 1, segunda: 2, segundo: 2, tercera: 3, tercero: 3, tercer: 3, cuarta: 4, cuarto: 4, quinta: 5, quinto: 5, sexta: 6, sexto: 6 };
+    const m = e.mensaje.trim().toLowerCase().match(/^(?:el|la|en\s+la|en\s+el|opci[oó]n)?\s*(\d{1,2}|primer[oa]?|segund[oa]|tercer[oa]?|cuart[oa]|quint[oa]|sext[oa])\s*(?:opci[oó]n|sede|agencia|distrito)?\s*[.!]?$/);
+    if (items.length >= 2 && m) {
+      const n = /^\d+$/.test(m[1]) ? Number(m[1]) : ORD[m[1]] ?? 0;
+      if (n >= 1 && n <= items.length) {
+        const elegido = items[n - 1];
+        trazas.push(`🔢 «${e.mensaje.trim()}» = opción ${n} de la lista: ${elegido}`);
+        e.mensaje = elegido;   // lo que sigue (sede por su nombre, la IA) lo ve como si lo hubiera escrito
+        (st as any).eligioDeLista = true;   // …pero no es «otro lugar» (ronda 9: la sede «…OROPEZA» quedó como ciudad)
+        avisoDatos += ` · Su «${m[0]}» es la opción ${n} de la lista que le mostraste: ${elegido} (no es una cantidad).`;
+        const ciudadL = st.ficha.ciudad?.valor ?? "";
+        const ag = st.ficha.zona?.valor === "provincia" && ciudadL ? sedeDeLaLista(elegido, ciudadL) : null;
+        if (ag && st.ficha.sede?.valor !== ag.l) { st.ficha.sede = { valor: ag.l, fuente: "cliente" }; st.anoto = true; }
+      }
+    }
+  }
   // 🧾 Antes de contestar: lo que el cliente DIO en este mensaje queda anotado, aunque la IA principal se olvide de
   // llamar a anotar_ficha (4-dic, Probar de Rodrigo: «2 unidades» → «anoté 2 unidades» sin anotarlo → «¿quieres 2?» →
   // «si ya te dije 2 unidades, ¿qué no entiendes?»). Lo decide una IA (no una lista de palabras) y se valida igual.
-  let avisoDatos = "";
   if (!st.pedido) {
     try {
       const ult = [...e.historial].reverse().find((t) => t.rol === "bot")?.texto ?? "";
@@ -527,6 +623,20 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
         const v = (dx as any)?.[k];
         if (v == null || String(v).trim() === "") continue;
         if (k === "cantidad" && !(dx as any)?.cantidad_decidida) continue;   // «¿cuánto son 2?» pregunta, no decide
+        // La cantidad tiene que estar en SU mensaje (número o palabra, o «el pack/la oferta»), o ser un «sí» a una pregunta
+        // del bot que proponía ESE número. Ronda 9 (5-dic, Huancavelica): contestó «si» a «¿cuál sede?» y el lector puso
+        // cantidad 1 → «Perfecto, 1 lámpara» (eligió por el cliente).
+        if (k === "cantidad") {
+          const n = Number(v);
+          const sinT = (x: string) => x.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+          const PAL: Record<number, string> = { 1: "un|uno|una|unita|unidad", 2: "dos|par|parcito", 3: "tres", 4: "cuatro", 5: "cinco", 6: "seis", 7: "siete", 8: "ocho", 9: "nueve", 10: "diez", 12: "docena" };
+          const tiene = (txt: string) => new RegExp(`(^|[^0-9])${n}([^0-9]|$)`).test(txt) || (!!PAL[n] && new RegExp(`(^|[^a-z])(${PAL[n]})([^a-z]|$)`).test(txt));
+          const msgC = sinT(e.mensaje);
+          const preguntasBot = sinT(ult).match(/[^?.!\n]*\?/g) ?? [];
+          const ok = tiene(msgC) || /(^|[^a-z])(pack|oferta|promo|promocion|combo|paquete)([^a-z]|$)/.test(msgC)
+            || (/^\s*(si|sii+|ya|ok|okey|dale|claro|listo|perfecto|de acuerdo|esta bien|ya pues)\b/.test(msgC) && preguntasBot.some(tiene));
+          if (!Number.isFinite(n) || n <= 0 || !ok) { trazas.push(`🧾 cantidad ${v} descartada: no la escribió el cliente`); continue; }
+        }
         // Un nombre más corto que el que ya teníamos no lo pisa (4-dic: mandó solo su celular y el lector tomó «Percy»
         // del mensaje del bot; el pedido salió a nombre de «Percy» en vez de «Percy Rodrigo Flores Nuñez»).
         if (k === "nombre") {
@@ -545,6 +655,68 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
         if ((res as any)?.errores?.length) avisoDatos = ` · OJO con lo que dio en este mensaje: ${(res as any).errores.join(" ")}`;
       }
     } catch (err) { trazas.push(`🧾 no se pudieron leer los datos: ${String((err as any)?.message ?? err).slice(0, 120)}`); }
+  }
+  // 🗺️ Su LUGAR, resuelto antes de que hable la IA (batería fija 5-dic: con «san borja», «miraflores», «pucusana, ¿me lo
+  // traen?» o «la victoria, chiclayo» la IA a veces no llamaba a cobertura_envio — tomó San Borja como «referencia» y
+  // preguntó «¿Lima o provincia?»). Solo si todavía no se sabe su zona, con mensajes cortos, y solo si el padrón/la lista
+  // de reparto lo reconoce como lugar (no es una lista de palabras: es la misma herramienta que usaría la IA).
+  if (!st.pedido && (!st.ficha.zona || (st.ficha.zona.valor === "provincia" && !st.ficha.ciudad)) && e.mensaje.trim().split(/\s+/).length <= 9) {
+    const seg = e.mensaje.split(/[?¿!.]/)[0].trim();
+    const sinPre = (x: string) => x.replace(/^\s*(hola[,\s]*)?(soy|vivo|estoy|somos|es|ser[ií]a|mejor)?\s*(de|en|desde|por|para|a)?\s+/i, "").trim();
+    // (primero SIN el «de»: «de junin» resolvía como lugar y la ciudad quedaba «de junin» — batería 5-dic)
+    const cands = [...new Set([sinPre(seg), seg, sinPre(seg.split(",")[0])].filter((x) => x && x.length >= 3))];
+    for (const c of cands) {
+      const pre: any = coberturaEnvio(c, e.neg);
+      if (!["lima", "provincia", "ambiguo", "lima_sin_reparto", "lima_sin_distrito"].includes(pre?.tipo)) continue;
+      const res: any = ejecutar("cobertura_envio", { lugar: c }, st);
+      (st as any).coberturaPre = { lugar: c, res };
+      // …y si el lector lo había anotado como «referencia» (San Borja), se borra: es su lugar, no una referencia.
+      if (st.ficha.referencia && limpiaZonaTxt(st.ficha.referencia.valor).includes(limpiaZonaTxt(c).split(",")[0])) delete st.ficha.referencia;
+      trazas.push(`🗺️ lugar del mensaje: «${c}» → ${res?.tipo}`);
+      avisoDatos += ` · El cliente dijo su lugar y ya se consultó cobertura_envio(«${c}»): ${JSON.stringify(res).slice(0, 1800)}. Úsalo tal cual (no lo vuelvas a pedir ni preguntes «¿Lima o provincia?») y contesta primero todo lo que preguntó en su mensaje.`;
+      break;
+    }
+  }
+  // 🔁 Ya tenía su lugar y el mensaje nombra OTRO («perdón, me equivoqué, es para Huancayo»): se le avisa a la IA con lo
+  // que diría la cobertura, para que corrija (batería 5-dic: siguió con Cusco). No se anota solo: si está corrigiendo o
+  // solo lo menciona lo decide la IA.
+  // Si lo que escribió es una SEDE de su lista (o la eligió por número), no es otro lugar: es la sede (ronda 9, 5-dic).
+  const esSedeSuya = !!st.ficha.ciudad?.valor && st.ficha.zona?.valor === "provincia" && !!sedeDeLaLista(e.mensaje, st.ficha.ciudad.valor);
+  if (!st.pedido && !(st as any).coberturaPre && !(st as any).eligioDeLista && !esSedeSuya && st.ficha.zona && !/[0-9]/.test(e.mensaje) && e.mensaje.trim().split(/\s+/).length <= 10) {
+    const partes = e.mensaje.split(/[?¿!.,]/).map((x) => x.trim()).filter(Boolean);
+    const sinPre2 = (x: string) => x.replace(/^\s*(soy|vivo|estoy|es|ser[ií]a|mejor|ahora)?\s*(de|en|desde|por|para|a)?\s+/i, "").trim();
+    const actual = limpiaZonaTxt(`${st.ficha.ciudad?.valor ?? ""} ${st.ficha.distrito?.valor ?? ""}`);
+    for (const p of [...partes].reverse()) {
+      const c = sinPre2(p);
+      if (c.length < 3 || actual.includes(limpiaZonaTxt(c))) continue;
+      const r: any = coberturaEnvio(c, e.neg);
+      if (r?.tipo === "lima" || r?.tipo === "provincia") {
+        trazas.push(`🔁 nombra otro lugar: «${c}» → ${r.tipo}`);
+        avisoDatos += ` · Su mensaje nombra otro lugar: «${c}» (${r.tipo === "lima" ? "Lima, a domicilio" : "provincia por Shalom"}). Si está corrigiendo dónde está, llama a cobertura_envio con «${c}» y sigue con el nuevo lugar (sin disculparte).`;
+        break;
+      }
+    }
+  }
+  // 🏘️ Ya sabemos su ciudad (provincia) y nombra uno de sus DISTRITOS («wanchaq», «la de cayma», «por florencia de mora»):
+  // las sedes de ese distrito (o las más cercanas) se buscan ya, antes de que hable la IA (batería 5-dic: «wanchaq» →
+  // «dime en qué distrito vives…» sin mostrar las 3 sedes que había).
+  if (!st.pedido && !(st as any).coberturaPre && st.ficha.zona?.valor === "provincia" && st.ficha.ciudad?.valor && !st.ficha.sede && e.mensaje.trim().split(/\s+/).length <= 6) {
+    const ciudadD = st.ficha.ciudad.valor;
+    const dist = e.mensaje.split(/[?¿!.,]/)[0].replace(/^\s*(soy|vivo|estoy)?\s*(de|en|por|cerca\s+de)?\s*(la|el)?\s+(de\s+)?/i, "").trim();
+    if (dist.length >= 3) {
+      let ags: { t: string; p: string }[] = [];
+      try { ags = listaDeSedes(ciudadD).ags as any; } catch { ags = []; }
+      const n = limpiaZonaTxt(dist);
+      let esDistrito = ags.some((a) => limpiaZonaTxt(a.t) === n || limpiaZonaTxt(a.t).endsWith(" " + n));
+      if (!esDistrito) {
+        try { esDistrito = provinciasDeDistrito(dist).some((p) => ags.some((a) => limpiaZonaTxt(a.p) === limpiaZonaTxt(p.prov))); } catch { /* sin padrón */ }
+      }
+      if (esDistrito) {
+        const ra: any = ejecutar("agencias", { ciudad: ciudadD, distrito: dist }, st);
+        trazas.push(`🏘️ distrito de su ciudad: «${dist}» → ${ra?.modo} (${(ra?.sedes ?? []).length} sedes)`);
+        avisoDatos += ` · Nombró el distrito ${dist} de su ciudad; ya se consultó agencias: ${JSON.stringify(ra).slice(0, 1800)}. Muéstrale esas sedes en ESTE mensaje según su nota (no le vuelvas a pedir el distrito).`;
+      }
+    }
   }
   // 📍 Ciudad con UNA sola sede y todavía sin sede: queda anotada y se le dice directo (4-dic, Andahuaylas: la IA no
   // consultaba agencias y preguntaba «¿quieres que te confirme la sede?» turno tras turno).
@@ -567,7 +739,7 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
     // 💳 El adelanto, UNA vez y antes de que dé sus datos (4-dic, Rodrigo: «¿en algún momento le informa sobre el
     // adelanto?» — tras acortar todo, se enteraba recién después de dar nombre, celular y DNI).
     ...(avisoAdelanto ? [{ role: "system", content: avisoAdelanto }] : []),
-    { role: "system", content: `Ficha del cliente ahora (ya incluye lo que dio en su último mensaje): ${fichaTexto()}${st.pedido ? (e.esperandoAdelanto ? " · PEDIDO YA CREADO y FALTA QUE PAGUE EL ADELANTO: los datos de pago YA se le mandaron arriba (no le ofrezcas mandarlos; si los pide de nuevo, pedir_datos_pago). El pedido NO está confirmado hasta que pague: si escribe, recuérdale con cariño que mande la captura del adelanto." : " · PEDIDO YA CREADO") : ` · ${faltanTexto()}`}${avisoDatos}` },
+    { role: "system", content: `Ficha del cliente ahora (ya incluye lo que dio en su último mensaje): ${fichaTexto()}${"" /* (5-dic) */}${st.pedido ? (e.esperandoAdelanto ? " · PEDIDO YA CREADO y FALTA QUE PAGUE EL ADELANTO: los datos de pago YA se le mandaron arriba (no le ofrezcas mandarlos; si los pide de nuevo, pedir_datos_pago). El pedido NO está confirmado hasta que pague: si escribe, recuérdale con cariño que mande la captura del adelanto." : " · PEDIDO YA CREADO") : ` · ${faltanTexto()}`}${avisoDatos} · LO PRIMERO: responde lo que te preguntó en su último mensaje (con el dato concreto) y recién después avanza la venta.` },
     { role: "user", content: e.mensaje },
   ];
   // La conversación con herramientas: la usan la respuesta y también las correcciones (4-dic: corrigiendo SIN
@@ -595,9 +767,14 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
   {
     const ciudadS = st.ficha.ciudad?.valor ?? "";
     const corto = e.mensaje.trim().split(/\s+/).length <= 6;
-    if (st.ficha.zona?.valor === "provincia" && ciudadS && corto && !st.pedido) {
+    // …solo si esa sede estaba en la LISTA que se le acaba de mostrar (batería 5-dic: «soy de huancavelica» anotaba la
+    // sede «HUANCAVELICA» porque se llama igual que la ciudad, y salía su foto sin que el cliente eligiera nada).
+    const ultBotS = [...e.historial].reverse().find((t) => t.rol === "bot")?.texto ?? "";
+    const listadas = [...ultBotS.matchAll(/^\s*📍\s*\*([^*\n]+)\*/gmu)].map((m) => normDir(m[1]));
+    if (st.ficha.zona?.valor === "provincia" && ciudadS && corto && !st.pedido && listadas.length) {
       const ag = sedeDeLaLista(e.mensaje, ciudadS);
-      if (ag && normDir(ag.l).split(" ").some((w) => w.length >= 4 && normDir(e.mensaje).includes(w)) && st.ficha.sede?.valor !== ag.l) {
+      const estaba = !!ag && listadas.some((x) => { const n = normDir(ag.l.replace(/\(.*?\)/g, " ")); return n.startsWith(x) || x.startsWith(n); });
+      if (ag && estaba && normDir(ag.l).split(" ").some((w) => w.length >= 4 && normDir(e.mensaje).includes(w)) && st.ficha.sede?.valor !== ag.l) {
         st.ficha.sede = { valor: ag.l, fuente: "cliente" };
         st.anoto = true;
         trazas.push(`📋 sede anotada por su nombre: «${e.mensaje.slice(0, 60)}» → ${ag.l}`);
