@@ -215,6 +215,14 @@ export function coberturaEnvio(lugar: string, neg: NegocioCtx): Cobertura {
     // «Santa Rosa», «San Miguel», «La Victoria»… también son distritos de provincia: que lo confirme.
     let otros: { prov: string; dep: string }[] = [];
     try { otros = provinciasDeDistrito(dicho).filter((p) => !/^(lima|callao)$/i.test(limpiaZona(p.prov))); } catch { otros = []; }
+    // …solo los que tienen agencia Shalom con ese nombre: si allá no hay a dónde mandarlo, el cliente es de Lima y
+    // preguntarle sobra (4-dic: «Surco» → «¿es el de Lima? hay otro en Huarochirí» y el pedido no se creaba).
+    if (otros.length) {
+      let conAgencia: Agencia[] = [];
+      try { conAgencia = agenciasDeCiudad(dicho).filter((x) => !/^(lima|callao)$/i.test(limpiaZona(x.p)) && limpiaZona(x.t) === t); } catch { conAgencia = []; }
+      const provsConAg = new Set(conAgencia.map((x) => limpiaZona(x.p)));
+      otros = otros.filter((p) => provsConAg.has(limpiaZona(p.prov)));
+    }
     return {
       tipo: "lima", dicho, distrito: z.nombre, entrega: entregaLima(neg, z),
       ...(otros.length ? { confirmar: `También hay «${dicho}» en ${otros.slice(0, 3).map((p) => `${p.prov} (${p.dep})`).join(", ")}: confírmale que es el de Lima antes de cerrar.` } : {}),

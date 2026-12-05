@@ -251,7 +251,7 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       sumarMontos(r);
       // Antes del pedido, el adelanto y el saldo no se explican al dar un total (4-dic: «mucha explicación»; al cerrar
       // los explica el mensaje del sistema).
-      if (e.modo === "motor" && (r as any).ok && !st.pedido) { delete (r as any).como_paga; (r as any).nota = "Dale solo el total de lo que eligió, en una línea (sin repetir la lista de precios). No le expliques el adelanto ni el saldo salvo que pregunte cómo se paga: al cerrar, el sistema se lo explica."; }
+      if (e.modo === "motor" && (r as any).ok && !st.pedido) { delete (r as any).como_paga; (r as any).nota = "Dale solo el total de lo que eligió, en una línea (sin repetir la lista de precios). Del adelanto, solo lo que diga la nota de la ficha del cliente (una línea, una vez); nada más del saldo salvo que pregunte cómo se paga."; }
       // (4-dic) Las cantidades que mezclan opciones («3» = Pack x2 + 1) ya se registran: el motor arma el principal + extras.
       return r;
     }
@@ -556,9 +556,17 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
       avisoDatos += ` · La ÚNICA sede de Shalom en su ciudad es ${s0.nombre} (${[s0.direccion, s0.referencia].filter(Boolean).join(", ")}) y ya quedó anotada: si todavía no se la dijiste, díselo directo en este mensaje (sin preguntarle si la quiere ver).`;
     }
   }
+  const adelantoS = Number(e.neg.entregas?.adelanto_default) || 0;
+  const yaDijoAdelanto = e.historial.some((t) => t.rol === "bot" && /adelanto/i.test(t.texto));
+  const avisoAdelanto = !st.pedido && adelantoS > 0 && st.ficha.zona?.valor === "provincia" && st.ficha.cantidad?.valor && !yaDijoAdelanto
+    ? `Cuando le pidas los datos, justo después de confirmarle lo que eligió y su total, dile en UNA línea corta que para separarlo solo es un adelanto de *S/ ${adelantoS}* y el resto lo paga cuando el pedido llegue a su agencia. Nada más del pago.`
+    : "";
   const messages: any[] = [
     { role: "system", content: sistema(e) },
     ...e.historial.slice(-16).map((t) => ({ role: t.rol === "cliente" ? "user" : "assistant", content: t.texto })),
+    // 💳 El adelanto, UNA vez y antes de que dé sus datos (4-dic, Rodrigo: «¿en algún momento le informa sobre el
+    // adelanto?» — tras acortar todo, se enteraba recién después de dar nombre, celular y DNI).
+    ...(avisoAdelanto ? [{ role: "system", content: avisoAdelanto }] : []),
     { role: "system", content: `Ficha del cliente ahora (ya incluye lo que dio en su último mensaje): ${fichaTexto()}${st.pedido ? (e.esperandoAdelanto ? " · PEDIDO YA CREADO y FALTA QUE PAGUE EL ADELANTO: los datos de pago YA se le mandaron arriba (no le ofrezcas mandarlos; si los pide de nuevo, pedir_datos_pago). El pedido NO está confirmado hasta que pague: si escribe, recuérdale con cariño que mande la captura del adelanto." : " · PEDIDO YA CREADO") : ` · ${faltanTexto()}`}${avisoDatos}` },
     { role: "user", content: e.mensaje },
   ];
