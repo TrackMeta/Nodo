@@ -99,7 +99,7 @@ function entregaProvincia(neg: NegocioCtx, ciudad: string): EntregaProvincia {
     // Vacío = el negocio no configuró el plazo (Negocio → Entrega). La IA NO debe poner un número por su cuenta.
     plazo: demoraProvincia(e, ciudad) || "no configurado: no des un número de días; dile que apenas llegue a la agencia le avisas",
     envio_gratis: e.envio_gratis !== false,
-    recojo: "en la agencia solo recoge con su DNI y la clave; ahí no paga nada",
+    recojo: "(dato interno) en la agencia solo recoge con su DNI y la clave que le pasas cuando llega; no le digas «ahí no pagas nada»",
   };
 }
 
@@ -176,7 +176,7 @@ export function coberturaEnvio(lugar: string, neg: NegocioCtx): Cobertura {
     deRegion.sort((x, y) => nAg(y) - nAg(x));   // la ciudad con más agencias primero (Huancayo antes que Jauja)
     const cortos = deRegion.map((p) => ciudadDe(p));
     const opciones = deRegion.slice(0, 8).map((p, i) => { const c = enTitulo(cortos.filter((x) => x === cortos[i]).length > 1 ? ciudadDe(p, true) : cortos[i]); return { lugar: limpiaZona(c) === limpiaZona(p) ? c : `${c} (provincia ${enTitulo(p)})`, como_llega: "por agencia Shalom", usar: c }; });
-    return { tipo: "ambiguo", dicho, opciones, nota: `«${enTitulo(dicho)}» es la región: pregúntale con calidez en qué ciudad está y ponle las ciudades como lista para tocar, una por línea «📍 *CIUDAD*» (el «usar» de cada opción, sin la provincia). Cuando conteste, llama a cobertura_envio con su «usar».` };
+    return { tipo: "ambiguo", dicho, opciones, nota: `«${enTitulo(dicho)}» es la región: una línea corta y cálida SIN pregunta, las ciudades como lista para tocar, una por línea «📍 *CIUDAD*» (el «usar» de cada opción, sin la provincia), y al final UNA sola pregunta corta en negrita («*¿En cuál estás?*»). Cuando conteste, llama a cobertura_envio con su «usar».` };
   }
   if (deRegion.length === 1) return coberturaEnvio(deRegion[0], neg);
   // Barrio de Lima/Callao («Chucuito», «Huaycán»…) y, si el nombre también es un lugar de provincia, que elija.
@@ -223,6 +223,24 @@ export function coberturaEnvio(lugar: string, neg: NegocioCtx): Cobertura {
       const pr = limpiaZona(p.prov), dp = limpiaZona(p.dep);
       return (pr.length >= 4 && resto.includes(` ${pr} `)) || (dp.length >= 4 && dp !== "lima" && resto.includes(` ${dp} `));
     }) : undefined;
+    if (nombroOtra && limpiaZona(nombroOtra.prov) === limpiaZona(z.nombre)) {
+      // La provincia se llama igual que el distrito de Lima («San Miguel, Cajamarca» = provincia San Miguel, con su sede):
+      // antes caía a la capital del departamento (Cajamarca ciudad, a horas de ahí) — 5-dic.
+      const prov = enTitulo(nombroOtra.prov);
+      return {
+        tipo: "provincia", dicho, lugar: prov, provincia: nombroOtra.prov, departamento: nombroOtra.dep,
+        entrega: entregaProvincia(neg, prov), agencias_en_su_zona: (() => { try { return agencias(prov).total_en_su_ciudad; } catch { return 0; } })(),
+      };
+    }
+    // Nombró otra ciudad que no tiene un distrito con ese nombre («San Miguel, Piura», «San Miguel de Piura»): es esa
+    // ciudad, no Lima (5-dic). Solo con algo corto que no sea una dirección («san isidro av arequipa 2500» sigue siendo Lima).
+    if (!nombroOtra) {
+      const restoL = resto.replace(/\b(de|del|en|soy|desde|la|el|provincia|departamento|region|ciudad|peru)\b/g, " ").replace(/\s+/g, " ").trim();
+      if (restoL.length >= 4 && restoL.split(" ").length <= 3 && !/\d/.test(restoL) && !/\b(av|avenida|jr|jiron|calle|psje|pasaje|mz|lt|lote|urb|cerca|frente|altura|espalda|costado)\b/.test(restoL)) {
+        const r2: any = coberturaEnvio(restoL, neg);
+        if (r2?.tipo === "provincia") return { ...r2, dicho };
+      }
+    }
     if (nombroOtra) {
       // A la ciudad de esa provincia, con el distrito si es otro nombre (para no volver a calzar con Lima).
       const prov = enTitulo(nombroOtra.prov), dep = enTitulo(nombroOtra.dep);
@@ -445,7 +463,7 @@ export function calcularTotal(
     ...(opts.zona === "provincia" ? {
       adelanto, saldo: Math.round((total - adelanto) * 100) / 100,
       // Explícito: con solo el número, la IA rellenaba «el resto lo pagas al retirar en la agencia» (piloto 3-dic).
-      como_paga: `ahora un adelanto de S/ ${adelanto}; el saldo de S/ ${Math.round((total - adelanto) * 100) / 100} lo paga por el chat cuando el pedido ya llegó a la agencia, y recién ahí recibe la clave; en la agencia NO paga nada`,
+      como_paga: `ahora un adelanto de S/ ${adelanto}; el saldo de S/ ${Math.round((total - adelanto) * 100) / 100} lo paga por el chat cuando el pedido ya llegó a la agencia, y recién ahí recibe la clave (en la agencia solo recoge: no le digas «ahí no pagas nada»; si pregunta, «el resto me lo pagas por acá cuando llegue y te paso tu clave»)`,
     } : {}),
     ...(opts.zona === "lima" ? { paga_al_recibir: total } : {}),
   };

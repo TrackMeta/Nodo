@@ -24830,6 +24830,13 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
     pon("cantidad", String(Number(ctx.cantidad) + extrasU));
   }
   pon("para_que", (run.vars as any)?._v3_para_que);
+  // Talla, color… del PRODUCTO (no los del regalo/extra, que llevan prefijo rg/xt): los mismos atributos que lee
+  // crearPedido (ctx[clave] ?? run.vars[clave]) para shipping.atributos y el stock por variante (5-dic).
+  const variantes = (((Array.isArray(ctx._atributos) ? ctx._atributos : []) as any[]))
+    .filter((a) => a?.clave && a?.nombre && !/^(rg\d+_|xt[0-9a-f]{10}_)/i.test(String(a.clave)))
+    .map((a) => ({ clave: String(a.clave), nombre: String(a.nombre), valores: (Array.isArray(a.valores) ? a.valores : []).map((x: any) => String(x)), obligatorio: a.obligatorio !== false }));
+  for (const v of variantes) pon(v.clave, ctx[v.clave] ?? (run.vars as any)?.[v.clave]);
+  const envioCobro = { lima: envioCobroDe(ctx, "lima"), provincia: envioCobroDe(ctx, "provincia") };
 
   const pedidoCreado = String(ctx.pedido_creado ?? "") === "si";
   const r = await responderVendedor({
@@ -24837,6 +24844,7 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
     estilo: (() => { const nf = ((ch as any)?.negocio_form ?? {}) as any; const mx = Number(nf.emoji_max); return { emojiMax: nf.emoji_max == null || nf.emoji_max === "" || !Number.isFinite(mx) ? null : mx, negritas: nf.negritas !== false }; })(),
     negocio: { nombre: String((ch as any)?.nombre ?? ""), texto: String((ch as any)?.negocio ?? "") },
     producto, neg, medios, ficha: ini, historial, mensaje, oferta, pedidoCreado,
+    variantes, stock: (ctx._stock && typeof ctx._stock === "object") ? ctx._stock : null, envioCobro,
     esperandoAdelanto: pedidoCreado && String(ctx.pedido_estado ?? "") === "esperando_adelanto",
     anotarUso: (m, entrada, salida, cache) => anotarUsoIA(db, run.channel_id, ai.provider ?? "openai", m, "vender", entrada, salida, cache),
   });
@@ -24889,6 +24897,7 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
     if (cambio(k)) { await set(campo, nuevo(k)); cambios.push(`${campo}: ${nuevo(k) || "(borrado)"}`); }
   }
   if (cambio("para_que")) (run.vars as any)._v3_para_que = nuevo("para_que");
+  for (const v of variantes) if (cambio(v.clave)) { (run.vars as any)[v.clave] = nuevo(v.clave); ctx[v.clave] = nuevo(v.clave); cambios.push(`${v.nombre.toLowerCase()} ${nuevo(v.clave) || "(borrada)"}`); }
   // Cantidad → la versión principal y, si mezcla opciones («3» = Pack x2 + 1 lámpara), el resto como EXTRAS del mismo
   // pedido (run.vars._combo, físico): precioEsperado suma el total, el pedido nace con el principal y los extras entran
   // como order_bumps con sus unidades para el stock. (4-dic, Probar de Rodrigo: «ok dale» a pack + 1 y el bot daba
@@ -24968,7 +24977,7 @@ async function runVendedorV3(db: SupabaseClient, run: Run, node: Node, ctx: any)
     let ref = String((ag as any)?.ref ?? (ag as any)?.dir ?? "").trim();
     // Shalom trae algunas referencias cortadas («…esquina con calle oropeza (barrio»): sin el paréntesis abierto no se ve rota.
     if ((ref.match(/\(/g) ?? []).length > (ref.match(/\)/g) ?? []).length) ref = ref.slice(0, ref.lastIndexOf("(")).trim().replace(/[,;:\-–]+$/, "").trim();
-    const cap = `📍 Esta es la sede donde lo recoges: *${ag?.l ?? nuevo("sede")}*${ref ? `\n_${ref.toLowerCase().replace(/^./, (x) => x.toUpperCase())}_` : ""}\nLo recoges con tu DNI y la clave que te paso cuando llegue a la agencia; ahí no pagas nada.`;
+    const cap = `📍 Esta es la sede donde lo recoges: *${ag?.l ?? nuevo("sede")}*${ref ? `\n_${ref.toLowerCase().replace(/^./, (x) => x.toUpperCase())}_` : ""}\nLo recoges con tu DNI y la clave que te paso cuando llegue 🔑`;
     await emit(db, run, { media_url: fichaUrl, media_kind: "image", caption: cap, _noTpl: true }, ctx);
     delete (run.vars as any)._ficha_sede;   // ya salió: que no se repita al crear el pedido
     await logEvent(db, run.channel_id, run.contact_id, "nota", "🖼️ Ficha de la sede enviada", "Al elegir la sede (cerebro v3)").catch(() => {});

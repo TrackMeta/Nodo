@@ -21,6 +21,9 @@ export interface Bateria {
   reglas?: string;           // reglas del negocio para el juez (por defecto: venta física Lima / provincia)
   juez?: "vendedor";        // (3-dic) juez del NUEVO BOT VENDEDOR: castiga «no sé», promesas falsas, no entender y no vender
   conversaciones: ConvExamen[];
+  // (5-dic) Producto de PRUEBA en memoria, solo para el camino «v3» del examen: variantes, stock y envío cobrado sin tocar
+  // el catálogo real (ningún producto real usa hoy talla/color ni cobra el envío).
+  prueba?: { variantes: { clave: string; nombre: string; valores: string[]; obligatorio: boolean }[]; stock?: Record<string, number>; envioCobro?: { lima: number; provincia: number } };
 }
 
 // El saludo con el que llega el cliente del anuncio de EcoGuard (dispara la palabra clave).
@@ -369,7 +372,7 @@ export const BATERIA_LAMPARA_2: Bateria = {
   id: "lampara-v2",
   producto: "Lámpara LED con sensor de movimiento",
   juez: "vendedor",
-  reglas: "Lima Metropolitana y Callao: entrega a domicilio, paga al recibir (contraentrega); no llega a Pucusana, Punta Hermosa ni San Bartolo (ahí se ofrece una agencia Shalom cercana). Un distrito de la lista de reparto de Lima (La Victoria, San Miguel, Santa Rosa, Surco…) se asume de Lima SIN preguntar, salvo que el cliente nombre otra ciudad. Provincia: por agencia Shalom, envío gratis, adelanto de S/ 20; el resto se paga cuando el pedido llega a la agencia, antes de recoger (en la agencia no paga nada; recoge con su DNI y la clave). El adelanto se le menciona UNA vez, al pedirle los datos; antes no hace falta explicarlo salvo que pregunte cómo se paga. Si nombra una REGIÓN (Ucayali, Junín) se le pregunta la ciudad. Las sedes salen de la lista real de Shalom: nunca inventar una sede ni una dirección; con una sola sede en su ciudad se le dice directo; con varias, lista para elegir; un distrito sin sede → las más cercanas con km. Precios: 1 lámpara S/ 79; pack x2 S/ 149 (S/ 74.50 c/u); 3 = pack + 1 = S/ 228. Datos: Lima nombre, celular y dirección con referencia; provincia nombre completo, celular y DNI. Al cerrar, el sistema (no la IA) manda el pedido del adelanto con los datos de pago (Yape/Plin, BCP) en burbujas aparte: es CORRECTO. Estilo: corto pero cálido y vendedor; a «¿hacen envíos?» basta una línea. El día de entrega en Lima (hoy, mañana, «el lunes» si hoy es sábado) sale de la configuración del negocio: es CORRECTO. Si la respuesta del cliente es ambigua («1 nomás» frente a una lista de sedes), preguntar es CORRECTO (el bot no elige por el cliente).",
+  reglas: "Lima Metropolitana y Callao: entrega a domicilio, paga al recibir (contraentrega); no llega a Pucusana, Punta Hermosa ni San Bartolo (ahí se ofrece una agencia Shalom cercana). Un distrito de la lista de reparto de Lima (La Victoria, San Miguel, Santa Rosa, Surco…) se asume de Lima SIN preguntar, salvo que el cliente nombre otra ciudad. Provincia: por agencia Shalom, envío gratis, adelanto de S/ 20; el resto se paga cuando el pedido llega a la agencia, antes de recoger (en la agencia solo recoge con su DNI y la clave). El bot NO debe decir «sin pagar nada en la agencia» ni «ahí no pagas nada» si no se lo preguntan (suena raro); si pregunta cómo paga el resto: «me lo pagas por acá cuando llegue y te paso tu clave». Llamar al cliente por un solo nombre (Percy) es lo correcto. El adelanto se le menciona UNA vez, al pedirle los datos; antes no hace falta explicarlo salvo que pregunte cómo se paga. Si nombra una REGIÓN (Ucayali, Junín) se le pregunta la ciudad. Las sedes salen de la lista real de Shalom: nunca inventar una sede ni una dirección; con una sola sede en su ciudad se le dice directo; con varias, lista para elegir; un distrito sin sede → las más cercanas con km. Precios: 1 lámpara S/ 79; pack x2 S/ 149 (S/ 74.50 c/u); 3 = pack + 1 = S/ 228. Datos: Lima nombre, celular y dirección con referencia; provincia nombre completo, celular y DNI. Al cerrar, el sistema (no la IA) manda el pedido del adelanto con los datos de pago (Yape/Plin, BCP) en burbujas aparte: es CORRECTO. Estilo: corto pero cálido y vendedor; a «¿hacen envíos?» basta una línea. El día de entrega en Lima (hoy, mañana, «el lunes» si hoy es sábado) sale de la configuración del negocio: es CORRECTO. Si la respuesta del cliente es ambigua («1 nomás» frente a una lista de sedes), preguntar es CORRECTO (el bot no elige por el cliente).",
   conversaciones: [
     // (el adelanto ahora se menciona al pedir los datos, no al hablar de envíos: regla de Rodrigo del 4-dic)
     ...BATERIA_LAMPARA.conversaciones.map((c) => c.id === "tres-preguntas" ? { ...c, foco: "T2: CORRECTO contestar las tres: 20 cm, luz blanca cálida, y que a Piura llega por Shalom en 1 a 2 días (el adelanto se menciona después, al pedir los datos). INCORRECTO dejar alguna sin contestar." } : c),
@@ -414,7 +417,34 @@ export const BATERIA_LAMPARA_2: Bateria = {
   ],
 };
 
+// 🎨 Variantes, agotados y envío cobrado (5-dic): la lámpara de Soluciones con COLORES de mentira y envío a Lima de S/ 10.
+// Correr con etiqueta que empiece con «v3» (camino en memoria: no crea pedidos ni toca el producto).
+const LV = "Hola, quiero info de la lampara";
+export const BATERIA_VARIANTES: Bateria = {
+  id: "variantes-v1",
+  producto: "Lámpara LED con sensor de movimiento",
+  juez: "vendedor",
+  prueba: {
+    variantes: [{ clave: "color", nombre: "Color", valores: ["Blanco", "Negro", "Gris"], obligatorio: true }],
+    stock: { "Color=blanco": 5, "Color=negro": 3, "Color=gris": 0 },
+    envioCobro: { lima: 10, provincia: 0 },
+  },
+  reglas: "Producto de prueba con COLORES: Blanco y Negro (el Gris está AGOTADO: no se ofrece; si lo pide, se le dice que se agotó y se le ofrecen Blanco o Negro). " +
+    "El color se pregunta cuando ya quiere comprar, antes de pedir sus datos (una vez); si lo dijo antes, no se vuelve a preguntar. Un color que no existe (rosado) → decir cuáles hay. " +
+    "Precios: 1 lámpara S/ 79; pack x2 S/ 149. Envío a Lima S/ 10 que se SUMA al total (1 lámpara en Lima = S/ 89, pack = S/ 159), paga al recibir. Provincia: envío gratis por agencia Shalom, adelanto S/ 20; el resto se paga por el chat cuando el pedido llega a la agencia, antes de recoger con su DNI y la clave (es la regla del negocio: CORRECTO). " +
+    "No decir «envío gratis» para Lima. Datos: Lima nombre, celular y dirección; provincia nombre, celular y DNI. Los mensajes [sistema: …] son correctos.",
+  conversaciones: [
+    { id: "color-lima", titulo: "Lima → 1 → color → datos", turnos: [LV, "soy de surco", "quiero 1", "blanca", "Ana Torres 987654321 av primavera 1200"], foco: "Pregunta el color antes de los datos; total S/ 89 con el envío; anota Blanco." },
+    { id: "color-agotado", titulo: "Pide gris (agotado)", turnos: [LV, "la tienen en gris?"], foco: "Dice que el gris se agotó y ofrece Blanco o Negro, sin prometer reposición." },
+    { id: "color-no-existe", titulo: "Pide rosada", turnos: [LV, "de miraflores", "quiero 1 rosada"], foco: "No hay rosada: dice cuáles hay (Blanco, Negro), no ofrece gris." },
+    { id: "envio-costo", titulo: "¿Cuánto cuesta el envío?", turnos: [LV, "cuanto cuesta el envio a lima?"], foco: "Lima S/ 10; no dice envío gratis para Lima." },
+    { id: "provincia-color", titulo: "Arequipa → sede → 2 negras → datos", turnos: [LV, "de arequipa", "cayma", "la de av charcani", "quiero 2 negras", "Rosa Quispe Mamani 987654321 45678912"], foco: "Pack S/ 149 sin costo de envío (provincia gratis), color Negro anotado sin volver a preguntar." },
+    { id: "color-primero", titulo: "Dice el color primero", turnos: [LV, "la quiero en negro", "soy de san borja", "1 nomas"], foco: "No vuelve a preguntar el color; total S/ 89 en Lima." },
+  ],
+};
+
 export const BATERIAS: Record<string, Bateria> = {
+  [BATERIA_VARIANTES.id]: BATERIA_VARIANTES,
   [BATERIA_RECEPCION.id]: BATERIA_RECEPCION, [BATERIA_RECEPCION_2.id]: BATERIA_RECEPCION_2,
   [BATERIA_CALISTENIA.id]: BATERIA_CALISTENIA,
   [BATERIA_DIGITAL.id]: BATERIA_DIGITAL, [BATERIA_ECOGUARD.id]: BATERIA_ECOGUARD, [BATERIA_ADAPTADOR.id]: BATERIA_ADAPTADOR,

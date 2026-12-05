@@ -38,6 +38,12 @@ export interface EntradaCerebro {
   esperandoAdelanto?: boolean;
   // Las perillas del panel (IA → Vendedor IA): emojis por mensaje (0 = ninguno; vacío = lo normal) y negritas.
   estilo?: { emojiMax?: number | null; negritas?: boolean };
+  // Talla, color… del producto (los mismos atributos que lee el pedido) y su stock por variante (config.stock, clave
+  // «Talla=m|Color=negro»). 5-dic: el cerebro no sabía de variantes ni de agotados.
+  variantes?: { clave: string; nombre: string; valores: string[]; obligatorio: boolean }[];
+  stock?: Record<string, number> | null;
+  // Envío que el cliente paga aparte (0 = gratis o incluido), por zona: la misma cuenta que usa el pedido (envioCobroDe).
+  envioCobro?: { lima: number; provincia: number };
   anotarUso?: (model: string, entrada: number, salida: number, cache: number) => Promise<void>;
 }
 export interface SalidaCerebro { burbujas: string[]; ficha: FichaCliente; acciones: Accion[]; trazas: string[]; pedidoCreado: boolean }
@@ -53,7 +59,7 @@ function reglaEstilo(e: EntradaCerebro): string {
     : Number.isFinite(Number(mx)) && Number(mx) > 0
       ? `Usa emojis en cada mensaje, hasta ${Number(mx)}, bien puestos (💡🚚📍😊🙌✨).`
       : "Usa 2 o 3 emojis en cada mensaje, bien puestos (💡🚚📍😊🙌✨), como un vendedor por WhatsApp.";
-  return `${emo} ${e.estilo?.negritas === false ? "Sin negritas." : "Negritas con *asteriscos* para lo importante (precio, producto, sede)."}`;
+  return `${emo} ${e.estilo?.negritas === false ? "Sin negritas." : "Negritas con *asteriscos* para lo importante (precio, producto, sede) y para la pregunta con la que cierras («*¿Cuál te queda mejor?*»)."}`;
 }
 
 // ── Las instrucciones (lo fijo arriba, para que la caché del proveedor lo reuse turno a turno) ──
@@ -97,7 +103,8 @@ function sistema(e: EntradaCerebro): string {
     "Sedes de Shalom: sigue lo que diga la herramienta agencias (1 sede: díselo directo; pocas: todas, una línea cada una; muchas: pregúntale su distrito o una referencia y dale las más cercanas). Cuando la herramienta devuelva distritos, nómbrale en una línea los distritos que tienen sede para que elija (sin decir cuántas sedes hay en total). Si pide ver las sedes, llama agencias con todas=true (si dice que no ve la lista, vuélvesela a mostrar como lista). Nunca una lista gigante. La sede la elige el CLIENTE: no la anotes hasta que escoja una.",
     // (4-dic, Rodrigo: «¿manda ese recuadro para elegir la sede como botones?») Con este formato el motor convierte las
     // líneas en la LISTA de WhatsApp («Ver agencias» / «Ver distritos»), entre 2 y 10.
-    "Formato de las listas para elegir (de 2 a 10): una línea por opción, así y sin números: «📍 *NOMBRE* — dirección o referencia corta» (NOMBRE tal cual lo da la herramienta: el nombre de la sede, o el del distrito si le das a elegir distritos; en distritos no pongas el guion). Arriba, en una línea, lo que tiene que elegir (si son distritos, que diga «distrito»). WhatsApp le muestra un botón para tocar su opción.",
+    "Formato de las listas para elegir (de 2 a 10): una línea por opción, así y sin números: «📍 *NOMBRE* — dirección o referencia corta» (NOMBRE tal cual lo da la herramienta: el nombre de la sede, o el del distrito si le das a elegir distritos; en distritos no pongas el guion). Arriba, como mucho UNA línea corta (si es la primera vez que sabes su ciudad: envío gratis y el plazo, nada más); después la lista; y al final UNA pregunta corta en negrita de lo que tiene que elegir (si son distritos, que diga «zona» o «distrito»). No anuncies la lista («elige tu distrito para mostrarte…») y además preguntes lo mismo: una sola vez. No repitas lo que el cliente acaba de decir («estás en Pucallpa»). WhatsApp le muestra un botón para tocar su opción. (5-dic, Rodrigo: «mucho texto».)",
+    "Para llamarlo por su nombre usa solo su primer nombre («Percy»), nunca dos nombres seguidos.",
     "El primer mensaje del cliente (el del anuncio, «quiero info…») ya lo contestó la bienvenida: no lo vuelvas a contestar.",
     "",
     `## El producto: ${p.nombre}`,
@@ -105,13 +112,25 @@ function sistema(e: EntradaCerebro): string {
     p.no_prometer ? `No prometer: ${p.no_prometer}` : "",
     "Opciones y precios: " + p.opciones.map((o) => `${o.nombre} ${dinero(sym, o.precio_oferta ?? o.precio)}${o.unidades > 1 ? ` (${o.unidades} unidades, ${dinero(sym, o.precio_por_unidad)} c/u)` : ""}`).join(" · "),
     e.medios.length ? `Medios de pago que acepta el negocio: ${e.medios.join(", ")}.` : "",
+    ...((e.variantes ?? []).length ? [
+      "",
+      "## Variantes del producto (pregúntalas cuando ya quiera comprar, antes de pedirle sus datos, en UNA sola pregunta)",
+      ...(e.variantes ?? []).map((v) => {
+        const ago = v.valores.filter((x) => agotada(e.variantes ?? [], e.stock, { [v.clave]: x }));
+        return `- ${v.nombre}${v.obligatorio ? "" : " (opcional)"}: ${v.valores.length ? v.valores.join(", ") : "la que diga el cliente"}${ago.length ? ` · AGOTADAS (no las ofrezcas): ${ago.join(", ")}` : ""}`;
+      }),
+      `Anótalas con anotar_ficha usando su nombre como campo (${(e.variantes ?? []).map((v) => `«${v.clave}»`).join(", ")}). Si pide una que no hay o se agotó, díselo con calidez y ofrécele las que sí hay. Todas las unidades del pedido van en la misma variante.`,
+    ] : []),
+    ...(e.envioCobro && (e.envioCobro.lima > 0 || e.envioCobro.provincia > 0) ? [
+      `Costo de envío que paga el cliente aparte (se suma al total): ${e.envioCobro.lima > 0 ? `Lima ${dinero(sym, e.envioCobro.lima)}` : "Lima gratis"} · ${e.envioCobro.provincia > 0 ? `provincia ${dinero(sym, e.envioCobro.provincia)}` : "provincia gratis"}. calcular_total ya lo suma cuando sabes su zona: nunca digas «envío gratis» donde se cobra.`,
+    ] : []),
     "",
     "## Envíos y pagos de este negocio (dilo tal cual, con tus palabras)",
-    `Esto es para cuando pregunte la demora o el pago, o cuando ya sepas su zona. A un «¿hacen envíos?» suelto basta con: sí, a todo el Perú${(e.neg.entregas?.envio_gratis !== false) ? " y el envío es gratis" : ""}, y le preguntas de dónde es.`,
-    envios.lima,
-    envios.provincia,
+    `Esto es para cuando pregunte la demora o el pago, o cuando ya sepas su zona. A un «¿hacen envíos?» suelto basta con: sí, a todo el Perú${gratisEn(e, "lima") && gratisEn(e, "provincia") ? " y el envío es gratis" : ""}, y le preguntas de dónde es.`,
+    (e.envioCobro?.lima ?? 0) > 0 ? envios.lima.replace("; el envío es gratis", "") + ` El envío a Lima cuesta ${dinero(sym, e.envioCobro!.lima)} y se suma al total.` : envios.lima,
+    (e.envioCobro?.provincia ?? 0) > 0 ? envios.provincia.replace(", envío gratis", `, envío de ${dinero(sym, e.envioCobro!.provincia)} que se suma al total`) : envios.provincia,
     envios.no_llega_a.length ? `El reparto a domicilio NO llega a: ${envios.no_llega_a.join(", ")} (ahí se ofrece recoger en una agencia Shalom cercana).` : "",
-    "En provincia NO hay entrega a domicilio: si pide que se lo lleven a su casa, dile con claridad que le llega a una agencia Shalom cerca y ahí lo recoge (no empieces con «sí»). " + "En provincia el cliente NO paga nada en la agencia: el saldo se paga cuando el pedido ya llegó a la agencia, antes de recoger, y recién ahí se le da la clave. Nunca digas que el saldo se paga en la agencia o al recoger (no hace falta repetir «por el chat»).",
+    "En provincia NO hay entrega a domicilio: si pide que se lo lleven a su casa, dile con claridad que le llega a una agencia Shalom cerca y ahí lo recoge (no empieces con «sí»). " + "(Dato interno) En provincia el saldo se paga por aquí cuando el pedido ya llegó a la agencia, antes de recoger, y recién ahí se le da la clave; en la agencia solo recoge. Nunca digas que el saldo se paga en la agencia o al recoger. No lo cuentes si no pregunta, y no digas «sin pagar nada en la agencia» ni «ahí no pagas nada» (suena raro, 5-dic Rodrigo). Solo si pregunta cómo o dónde paga el resto: «el resto me lo pagas por acá cuando llegue y te paso tu clave para recogerlo».",
     e.negocio.texto ? `\n## Sobre el negocio\n${e.negocio.texto.slice(0, 1500)}` : "",
     "",
     "Si quieres mandar dos burbujas separadas, sepáralas con una línea que diga solo ---. Como máximo dos.",
@@ -148,11 +167,53 @@ function opcionUnica(t: any): { opcion_id: string; opcion: string } | null {
   return c.length === 1 && Number(c[0]?.veces) === 1 ? { opcion_id: String(c[0].opcion_id), opcion: String(c[0].opcion) } : null;
 }
 // Qué falta para el pedido según la zona (en provincia NO se pide dirección: recoge en la agencia).
-function faltanPara(ficha: FichaCliente): string {
+// ¿El envío a esa zona es gratis? El del bot (entregas.envio_gratis) y que no se cobre aparte (envioCobro, 5-dic).
+function gratisEn(e: EntradaCerebro, zona: "lima" | "provincia"): boolean { return e.neg.entregas?.envio_gratis !== false && !(Number(e.envioCobro?.[zona]) > 0); }
+// Suma el envío que se cobra aparte al resultado de calcularTotal (total, saldo y lo que paga al recibir), igual que el pedido.
+function conEnvio(r: any, e: EntradaCerebro, zona?: string): any {
+  const envC = zona === "lima" || zona === "provincia" ? Number(e.envioCobro?.[zona]) || 0 : 0;
+  if (!r?.ok || !(envC > 0)) return r;
+  r.productos = r.total; r.envio = envC;
+  r.total = Math.round((r.total + envC) * 100) / 100;
+  if (r.saldo != null) r.saldo = Math.round((r.saldo + envC) * 100) / 100;
+  if (r.paga_al_recibir != null) r.paga_al_recibir = r.total;
+  return r;
+}
+// ── Variantes (talla, color…) ──
+type Variante = NonNullable<EntradaCerebro["variantes"]>[number];
+const nzV = (x: string) => String(x ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+// El valor tal cual está en el catálogo («m» → «M», «negras» → «Negro» si empieza igual), o null si no es uno de ellos.
+function valorDeVariante(v: Variante, dicho: string): string | null {
+  const d = nzV(dicho);
+  if (!d) return null;
+  if (!v.valores.length) return String(dicho).trim();   // texto libre (sin lista de valores)
+  const exacto = v.valores.find((x) => nzV(x) === d);
+  if (exacto) return exacto;
+  const pref = v.valores.filter((x) => nzV(x).length >= 3 && (d.startsWith(nzV(x)) || nzV(x).startsWith(d)) && d.length >= 3);
+  if (pref.length === 1) return pref[0];
+  // Femenino / plural: «blanca», «negras», «grises» → Blanco, Negro, Gris (5-dic: «blanca» no calzaba con «Blanco»).
+  const raiz = (x: string) => x.replace(/(es|as|os|a|o|e|s)$/, "");
+  const rd = raiz(d);
+  const porRaiz = rd.length >= 3 ? v.valores.filter((x) => { const rx = raiz(nzV(x)); return rx.length >= 3 && (rx === rd || rx.startsWith(rd) || rd.startsWith(rx)); }) : [];
+  return porRaiz.length === 1 ? porRaiz[0] : null;
+}
+// ¿Esa variante está agotada? Misma clave que el pedido (stockKeyEngine): «Nombre=valor» de los ejes con valores, en
+// minúscula. Con un solo dato de varios ejes: agotado si TODAS las combinaciones con ese valor están en 0.
+function agotada(variantes: Variante[], stock: Record<string, number> | null | undefined, vals: Record<string, string>): boolean {
+  if (!stock || typeof stock !== "object") return false;
+  const ejes = variantes.filter((v) => v.valores.length);
+  if (!ejes.length) return false;
+  const partes = ejes.map((v) => vals[v.clave] ? `${v.nombre}=${String(vals[v.clave]).trim().toLowerCase()}` : null);
+  const claves = Object.keys(stock).filter((k) => partes.every((p, i) => p == null || k.split("|")[i] === p));
+  return claves.length > 0 && claves.every((k) => !(Number(stock[k]) > 0));
+}
+function faltanPara(ficha: FichaCliente, variantes: Variante[] = []): string {
   const f = (k: string) => ficha[k]?.valor ?? "";
   const zona = f("zona");
   const req = zona === "lima" ? ["distrito", "direccion", "nombre", "celular", "cantidad"] : zona === "provincia" ? ["ciudad", "sede", "nombre", "celular", "dni", "cantidad"] : ["zona"];
-  const faltan = req.filter((k) => !f(k));
+  // (la variante va ANTES de sus datos: se pregunta al elegir, no al final — 5-dic)
+  if (zona === "lima" || zona === "provincia") req.splice(req.indexOf("nombre"), 0, ...variantes.filter((v) => v.obligatorio).map((v) => v.clave));
+  const faltan = req.filter((k) => !f(k)).map((k) => variantes.find((v) => v.clave === k)?.nombre.toLowerCase() ?? k);
   return faltan.length
     ? `(dato interno) para cerrar el pedido todavía falta: ${faltan.join(", ")}; pídelo cuando toque, sin pedir otros datos${zona === "provincia" ? " (en provincia no se pide dirección)" : ""}`
     : "(dato interno) YA ESTÁN TODOS LOS DATOS: si el cliente quiere comprar, llama a crear_pedido ahora (nunca digas «en proceso» sin crearlo y no pidas más datos).";
@@ -177,7 +238,7 @@ function validarDato(campo: string, valor: string): string | null {
 function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: FichaCliente; acciones: Accion[]; montos: Set<number>; pedido: boolean; vistas?: string[]; anoto?: boolean; ultimaCiudad?: string; nombresVistos?: string[] }): unknown {
   const { e } = st;
   const sumarMontos = (x: any) => {
-    for (const k of ["total", "adelanto", "saldo", "precio_por_unidad", "paga_al_recibir"]) if (Number.isFinite(Number(x?.[k]))) st.montos.add(Number(x[k]));
+    for (const k of ["total", "adelanto", "saldo", "precio_por_unidad", "paga_al_recibir", "envio", "productos"]) if (Number.isFinite(Number(x?.[k]))) st.montos.add(Number(x[k]));
     for (const c of (x?.combinacion ?? [])) if (Number.isFinite(Number(c?.precio))) st.montos.add(Number(c.precio));
   };
   switch (nombre) {
@@ -188,6 +249,9 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       const pedido = limpiaZonaTxt(String(args?.lugar ?? ""));
       if (pre && pedido && limpiaZonaTxt(pre.lugar).includes(pedido) && limpiaZonaTxt(pre.lugar) !== pedido) return pre.res;
       const r = coberturaEnvio(String(args?.lugar ?? ""), e.neg) as any;
+      // Envío que se cobra aparte en esa zona (5-dic): que la IA no diga «gratis».
+      { const envC = r?.tipo === "lima" || r?.tipo === "provincia" ? Number(e.envioCobro?.[r.tipo as "lima" | "provincia"]) || 0 : 0;
+        if (envC > 0 && r.entrega) { r.entrega.envio_gratis = false; r.entrega.envio_costo = envC; st.montos.add(envC); } }
       // Las ciudades/opciones que devuelve (región, nombre repetido) son nombres válidos para una lista «📍 *…*».
       for (const o of (r?.opciones ?? [])) st.nombresVistos?.push(String(o?.usar ?? ""), String(o?.lugar ?? ""), String(o?.provincia ?? ""));
       if (Number.isFinite(Number(r?.entrega?.adelanto))) st.montos.add(Number(r.entrega.adelanto));
@@ -197,7 +261,7 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       const anota = (k: string, v: string) => { if (v) st.ficha[k] = { valor: v, fuente: "cliente" }; };
       // Corto: al confirmar provincia, solo «te llega por Shalom, envío gratis» y la sede (4-dic, Rodrigo: «esto me parece
       // muy largo» — explicaba envío, plazo, adelanto y saldo antes de la lista). El adelanto lo explica el cierre.
-      if (e.modo === "motor" && !st.pedido && r?.tipo === "provincia") r.nota = "Dile solo que le llega por agencia Shalom" + (e.neg.entregas?.envio_gratis !== false ? " con envío gratis" : "") + " y sigue con su sede. No expliques el adelanto, el saldo ni el plazo salvo que te lo pregunte: al cerrar, el sistema lo explica.";
+      if (e.modo === "motor" && !st.pedido && r?.tipo === "provincia") r.nota = "Dile solo que le llega por agencia Shalom" + (gratisEn(e, "provincia") ? " con envío gratis" : "") + " y sigue con su sede. No expliques el adelanto, el saldo ni el plazo salvo que te lo pregunte: al cerrar, el sistema lo explica.";
       if (r?.tipo === "lima") { anota("zona", "lima"); anota("distrito", r.distrito); delete st.ficha.ciudad; delete st.ficha.sede; }
       else if (r?.tipo === "lima_sin_distrito") anota("zona", "lima");
       else if (r?.tipo === "provincia") { anota("zona", "provincia"); anota("ciudad", r.lugar); delete st.ficha.distrito; delete st.ficha.direccion; }
@@ -208,14 +272,14 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
         const ra: any = ejecutar("agencias", { ciudad: r.lugar }, st);
         if (st.ficha.sede && ra?.sedes?.[0]) {
           r.sede_unica = ra.sedes[0];
-          r.nota = "Tiene UNA sola sede de Shalom y ya quedó anotada: díselo directo en este mensaje con su dirección (no le preguntes si la quiere ver). Corto: que le llega por Shalom" + (e.neg.entregas?.envio_gratis !== false ? " con envío gratis" : "") + " y la sede; no expliques el adelanto, el saldo ni el plazo salvo que lo pregunte.";
+          r.nota = "Tiene UNA sola sede de Shalom y ya quedó anotada: díselo directo en este mensaje con su dirección (no le preguntes si la quiere ver). Corto: que le llega por Shalom" + (gratisEn(e, "provincia") ? " con envío gratis" : "") + " y la sede; no expliques el adelanto, el saldo ni el plazo salvo que lo pregunte.";
         }
       } else if (r?.tipo === "provincia" && !st.ficha.sede && !st.pedido) {
         // …y con varias, las sedes vienen ya en la respuesta para mostrarlas en ESTE mensaje (4-dic: preguntaba «¿quieres
         // que te diga las sedes?» en vez de mostrarlas). Una vuelta menos, además.
         const ra: any = ejecutar("agencias", { ciudad: r.lugar }, st);
         r.sedes_para_mostrar = ra;
-        if (e.modo === "motor") r.nota = "Dile solo que le llega por agencia Shalom" + (e.neg.entregas?.envio_gratis !== false ? " con envío gratis" : "") + " y, en ESTE mismo mensaje, sigue lo de sedes_para_mostrar (muéstralas o pregúntale el distrito, según su nota). No preguntes si las quiere ver. No expliques el adelanto ni el saldo salvo que te lo pregunte." + (r?.entrega?.plazo ? ` Si preguntó cuánto demora, contéstale: llega a la agencia en ${r.entrega.plazo}.` : "");
+        if (e.modo === "motor") r.nota = "Dile solo que le llega por agencia Shalom" + (gratisEn(e, "provincia") ? " con envío gratis" : "") + " y, en ESTE mismo mensaje, sigue lo de sedes_para_mostrar (muéstralas o pregúntale el distrito, según su nota). No preguntes si las quiere ver. No expliques el adelanto ni el saldo salvo que te lo pregunte." + (r?.entrega?.plazo ? ` Si preguntó cuánto demora, contéstale: llega a la agencia en ${r.entrega.plazo}.` : "");
       }
       return r;
     }
@@ -251,16 +315,20 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       for (const x of (ra?.sedes ?? [])) st.nombresVistos?.push(String(x?.nombre ?? ""), String(x?.distrito ?? ""));
       if (["todas", "cercanas", "lista"].includes(ra?.modo) && (ra?.sedes ?? []).length >= 2 && (ra?.sedes ?? []).length <= 10) (st as any).sedesPorMostrar = ra.sedes.map((x: any) => String(x?.nombre ?? ""));
       for (const x of (ra?.distritos ?? [])) st.nombresVistos?.push(String(x?.distrito ?? ""));
+      // Las opciones que se le dan a elegir: si la IA las escribe sin «📍 *…*», se les pone el formato (sin eso no salen
+      // los botones de WhatsApp — 5-dic).
+      (st as any).opcionesLista = [...(ra?.sedes ?? []).map((x: any) => String(x?.nombre ?? "")), ...(ra?.distritos ?? []).map((x: any) => String(x?.distrito ?? ""))].filter(Boolean);
       for (const x of (ra?.sedes ?? [])) st.vistas?.push(normDir(`${x?.nombre ?? ""} ${x?.direccion ?? ""} ${x?.referencia ?? ""}`));
       // Cómo mostrarlas para que salga la LISTA de WhatsApp (4-dic: los distritos salían con guiones y sin lista).
       const nS = Array.isArray(ra?.sedes) ? ra.sedes.length : 0, nD = Array.isArray(ra?.distritos) ? ra.distritos.length : 0;
-      if (nS >= 2 && nS <= 10) ra.como_mostrar = "Una línea por sede, sin números: «📍 *NOMBRE* — dirección o referencia corta» (NOMBRE tal cual), y arriba una línea para que elija.";
-      else if (!nS && nD >= 2 && nD <= 10) ra.como_mostrar = "Una línea por distrito, sin números ni guion: «📍 *DISTRITO*», y arriba una línea que diga que elija su distrito.";
+      if (nS >= 2 && nS <= 10) ra.como_mostrar = "Una línea por sede, sin números: «📍 *NOMBRE* — dirección o referencia corta» (NOMBRE tal cual), arriba como mucho una línea corta y al final una pregunta corta en negrita.";
+      else if (!nS && nD >= 2 && nD <= 10) ra.como_mostrar = "Una línea por distrito, sin números ni guion: «📍 *DISTRITO*», arriba como mucho una línea corta y al final una pregunta corta en negrita que diga «zona» o «distrito».";
       return ra;
     }
     case "calcular_total": {
       const zona = st.ficha.zona?.valor === "lima" || st.ficha.zona?.valor === "provincia" ? st.ficha.zona.valor as "lima" | "provincia" : undefined;
       const r = calcularTotal(e.producto, Number(args?.cantidad), { zona, adelanto: Number(e.neg.entregas?.adelanto_default) || 0, oferta: e.oferta });
+      conEnvio(r, e, zona);   // envío que se cobra aparte (5-dic): entra al total y al saldo, igual que en el pedido
       sumarMontos(r);
       // Antes del pedido, el adelanto y el saldo no se explican al dar un total (4-dic: «mucha explicación»; al cerrar
       // los explica el mensaje del sistema).
@@ -283,6 +351,23 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       }
       for (const [k, v] of Object.entries(datosIn)) {
         const campo = String(k).toLowerCase();
+        // Talla, color… (variantes del producto): solo un valor del catálogo, y si está agotado no se anota.
+        const vari = (e.variantes ?? []).find((x) => x.clave === campo || nzV(x.nombre) === nzV(campo));
+        if (vari) {
+          const val = valorDeVariante(vari, String(v ?? ""));
+          if (!val) { errores.push(`«${v}» no es una ${vari.nombre.toLowerCase()} que tengamos. Las que hay: ${vari.valores.join(", ")}. Pregúntale cuál quiere (sin anotarla).`); continue; }
+          const vals: Record<string, string> = {};
+          for (const x of e.variantes ?? []) if (st.ficha[x.clave]?.valor) vals[x.clave] = st.ficha[x.clave].valor;
+          vals[vari.clave] = val;
+          if (agotada(e.variantes ?? [], e.stock, vals)) {
+            const hay = vari.valores.filter((x) => !agotada(e.variantes ?? [], e.stock, { ...vals, [vari.clave]: x }));
+            errores.push(`La ${vari.nombre.toLowerCase()} ${val}${Object.keys(vals).length > 1 ? ` (${Object.entries(vals).filter(([c]) => c !== vari.clave).map(([, x]) => x).join(", ")})` : ""} se agotó: díselo con calidez y ofrécele las que sí hay${hay.length ? `: ${hay.join(", ")}` : ""}. No la anotes.`);
+            continue;
+          }
+          st.ficha[vari.clave] = { valor: val, fuente: args?.fuente === "supuesto" ? "supuesto" : "cliente" };
+          st.anoto = true;
+          continue;
+        }
         if (!(CAMPOS as readonly string[]).includes(campo)) { errores.push(`«${campo}» no es un campo de la ficha (error interno: ignóralo y no se lo comentes al cliente)`); continue; }
         let val = String(v ?? "").trim();
         // DNI y celular: solo el número de 8 / de 9 que empieza con 9, y tiene que estar ESCRITO tal cual por el cliente
@@ -292,8 +377,11 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
           const re = campo === "dni" ? /(?<!\d)\d{8}(?!\d)/ : /(?<!\d)(?:51)?9\d{8}(?!\d)/;
           const tok = (val.replace(/[\s.-]/g, (m) => (m === " " && campo === "dni" ? " " : "")).match(re) ?? [])[0];
           if (tok) val = tok.replace(/^51(?=9\d{8}$)/, "");
-          const escrito = [e.mensaje, ...e.historial.filter((t) => t.rol === "cliente").map((t) => t.texto)].join("\n").replace(/(?<=\d)[ .-](?=\d)/g, "");
-          if (val && !new RegExp(`(?<!\\d)(?:51)?${val}(?!\\d)`).test(escrito)) { errores.push(`El ${campo === "dni" ? "DNI" : "celular"} «${val}» no aparece así en lo que escribió el cliente: no lo anotes; si falta, pídeselo.`); continue; }
+          // Tal cual Y con los grupos unidos («987 654 321»). Solo unido NO: «987654321 45678912» (celular y DNI en la
+          // misma línea) quedaba como un solo número y ninguno de los dos se anotaba (5-dic, batería de variantes).
+          const crudo = [e.mensaje, ...e.historial.filter((t) => t.rol === "cliente").map((t) => t.texto)].join("\n");
+          const reV = new RegExp(`(?<!\\d)(?:51)?${val}(?!\\d)`);
+          if (val && !reV.test(crudo) && !reV.test(crudo.replace(/(?<=\d)[ .-](?=\d)/g, ""))) { errores.push(`El ${campo === "dni" ? "DNI" : "celular"} «${val}» no aparece así en lo que escribió el cliente: no lo anotes; si falta, pídeselo.`); continue; }
         }
         const err = validarDato(campo, val.toLowerCase());
         if (err) { errores.push(err); continue; }
@@ -329,7 +417,7 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       }
       // Qué falta para el pedido DESPUÉS de anotar (piloto 4-dic: anotó lo último en este mismo turno y, como el aviso de
       // «ya están todos» solo lo vio al empezar, le pidió una dirección que en provincia no se usa en vez de cerrar).
-      const pedido = st.pedido ? "pedido ya creado" : faltanPara(st.ficha);
+      const pedido = st.pedido ? "pedido ya creado" : faltanPara(st.ficha, e.variantes ?? []);
       return { ok: !errores.length, ficha: st.ficha, pedido, ...(errores.length ? { errores } : {}), ...(cobertura ? { cobertura } : {}) };
     }
     case "borrar_dato": { delete st.ficha[String(args?.campo ?? "").toLowerCase()]; return { ok: true, ficha: st.ficha }; }
@@ -338,9 +426,10 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
       const f = (k: string) => st.ficha[k]?.valor ?? "";
       const zona = f("zona");
       const req = zona === "lima" ? ["distrito", "direccion", "nombre", "celular", "cantidad"] : zona === "provincia" ? ["ciudad", "sede", "nombre", "celular", "dni", "cantidad"] : ["zona"];
+      for (const v of e.variantes ?? []) if (v.obligatorio && (zona === "lima" || zona === "provincia")) req.push(v.clave);
       const faltan = req.filter((k) => !f(k));
       if (faltan.length) return { ok: false, faltan, nota: "Faltan datos: pídeselos (solo los que faltan)." };
-      const t = calcularTotal(e.producto, Number(soloDig(f("cantidad"))) || 1, { zona: zona as any, adelanto: Number(e.neg.entregas?.adelanto_default) || 0, oferta: e.oferta });
+      const t = conEnvio(calcularTotal(e.producto, Number(soloDig(f("cantidad"))) || 1, { zona: zona as any, adelanto: Number(e.neg.entregas?.adelanto_default) || 0, oferta: e.oferta }), e, zona);
       sumarMontos(t);
       if (!(t as any).ok) return { ok: false, nota: (t as any).nota };
       const unica = opcionUnica(t);
@@ -373,7 +462,7 @@ function ejecutar(nombre: string, args: any, st: { e: EntradaCerebro; ficha: Fic
 // \b es ASCII: «sé» termina en «é» y \b no la ve como letra → se usa (?![\p{L}\p{N}]) con la bandera u.
 // Solo «sé» CON tilde: «no se preocupe» / «no se puede» no son «no sé».
 // …y no cuando habla de un dato DEL CLIENTE («todavía no sé tu ciudad»): eso es honestidad, no desconocer el producto.
-const RE_NO_SE = /(?<![\p{L}\p{N}])(no\s+(lo\s+)?sé(?![\p{L}\p{N}])(?!\s+(tu|tus|de\s+d[oó]nde|d[oó]nde|en\s+qu[eé]|cu[aá]l\s+es\s+tu|a\s+qu[eé])(?![\p{L}]))|no\s+tengo\s+(esa|ese|la|el)\s+(informaci[oó]n|dato)|ese\s+dato\s+no\s+lo\s+tengo|no\s+cuento\s+con\s+(esa|ese)\s+(informaci[oó]n|dato)|no\s+(tengo|tenemos|cuento\s+con)\s+(fotos?|videos?|im[aá]genes)(?![\p{L}]))/iu;
+const RE_NO_SE = /(?<![\p{L}\p{N}])(no\s+(lo\s+)?sé(?![\p{L}\p{N}])(?!\s+(tu|tus|de\s+d[oó]nde|d[oó]nde|en\s+qu[eé]|cu[aá]l\s+es\s+tu|a\s+qu[eé])(?![\p{L}]))|no\s+(tengo|tenemos|manejamos|contamos\s+con)\s+(esa|ese|la|el|un|una)\s+(informaci[oó]n|dato|cifra|medida)|ese\s+dato\s+no\s+lo\s+tengo|no\s+cuento\s+con\s+(esa|ese)\s+(informaci[oó]n|dato)|no\s+(tengo|tenemos|cuento\s+con)\s+(fotos?|videos?|im[aá]genes)(?![\p{L}]))/iu;
 // (+ «no tengo fotos ni videos» — batería fija 5-dic: Rodrigo no quiere ningún «no tengo»)
 const RE_PROMESA = /\b(abajo|aqu[ií]\s+abajo|a\s+continuaci[oó]n)\b[^.\n]{0,25}\b(dejo|paso|env[ií]o|mando|tienes|ves|van|est[aá]n)\b|\bte\s+lo\s+confirmo\s+(luego|despu[eé]s|m[aá]s\s+tarde)\b/i;
 // «No te doy los lúmenes porque no lo indica» (piloto 3-dic): un «no sé» disfrazado.
@@ -386,6 +475,29 @@ function normDir(s: string): string {
 }
 function revisar(texto: string, st: { e: EntradaCerebro; ficha: FichaCliente; montos: Set<number>; acciones: Accion[]; vistas?: string[]; anoto?: boolean; ultimaCiudad?: string; nombresVistos?: string[] }): string[] {
   const v: string[] = [];
+  // 🚚 Envío que se cobra aparte: si ya sabemos su zona y cuántas quiere, el total que se le dice tiene que llevar el
+  // envío (5-dic, batería de variantes: «1 lámpara por S/ 79» en Surco, con S/ 10 de envío → eran S/ 89).
+  {
+    const zonaR = st.ficha.zona?.valor;
+    const envR = zonaR === "lima" || zonaR === "provincia" ? Number(st.e.envioCobro?.[zonaR]) || 0 : 0;
+    const cantR = Number(String(st.ficha.cantidad?.valor ?? "").replace(/\D/g, ""));
+    if (envR > 0 && cantR >= 1 && !/^\s*🔹/mu.test(texto)) {
+      const t: any = calcularTotal(st.e.producto, cantR, { oferta: st.e.oferta });
+      if (t?.ok) {
+        const conEnv = Math.round((t.total + envR) * 100) / 100;
+        const dichos = [...texto.matchAll(/S\/\s*([\d]+(?:[.,]\d{1,2})?)/g)].map((m) => Number(m[1].replace(",", ".")));
+        st.montos.add(conEnv); st.montos.add(envR);
+        if (dichos.includes(t.total) && !dichos.includes(conEnv)) {
+          v.push(`El total tiene que llevar el envío: ${cantR} por S/ ${t.total} + S/ ${envR} de envío = *S/ ${Number.isInteger(conEnv) ? conEnv : conEnv.toFixed(2)}*. Dilo así (el total con envío).`);
+        }
+      }
+    }
+  }
+  // «sin pagar nada en la agencia» / «ahí no pagas nada»: suena raro y nadie lo preguntó (5-dic, Rodrigo). Respaldo del
+  // prompt: si lo escribe igual, se reescribe sin esa frase.
+  if (/(sin\s+pagar|no\s+pagas?|no\s+tienes\s+que\s+pagar)\s+nada/i.test(texto) && /agencia|recog|ah[ií]/i.test(texto)) {
+    v.push("Quita lo de «no pagas nada en la agencia» / «sin pagar nada»: suena raro. Si te preguntó cómo paga el resto, di solo «el resto me lo pagas por acá cuando llegue y te paso tu clave para recogerlo».");
+  }
   // Repite casi igual su mensaje anterior: el cliente dijo algo nuevo y no se le contestó (ronda 9, 5-dic: «yo solo pago
   // contraentrega» → la misma lista de distritos otra vez). Mide parecido de palabras, no busca frases; si de verdad pidió
   // la lista otra vez, la reescritura la vuelve a mostrar.
@@ -524,8 +636,9 @@ const ESQUEMA_DATOS = {
     cantidad_decidida: { type: "boolean" },
     nombre: { type: ["string", "null"] }, celular: { type: ["string", "null"] }, dni: { type: ["string", "null"] },
     direccion: { type: ["string", "null"] }, referencia: { type: ["string", "null"] },
+    variante: { type: ["string", "null"] },
   },
-  required: ["cantidad", "cantidad_decidida", "nombre", "celular", "dni", "direccion", "referencia"],
+  required: ["cantidad", "cantidad_decidida", "nombre", "celular", "dni", "direccion", "referencia", "variante"],
 };
 async function extraerDatos(e: EntradaCerebro, ultimoBot: string): Promise<Record<string, unknown>> {
   const model = "gpt-4.1-mini";
@@ -537,7 +650,7 @@ async function extraerDatos(e: EntradaCerebro, ultimoBot: string): Promise<Recor
       model, temperature: 0, max_tokens: 150,
       response_format: { type: "json_schema", json_schema: { name: "datos", strict: true, schema: ESQUEMA_DATOS } },
       messages: [
-        { role: "system", content: "Lees el ÚLTIMO mensaje de un cliente de una tienda por WhatsApp y sacas SOLO los datos que él da ahí, tal cual. El mensaje anterior del bot es solo contexto: nunca copies datos de ahí (por ejemplo, el nombre con el que el bot lo saludó). cantidad = cuántas unidades quiere; cantidad_decidida = true solo si la está pidiendo o confirmando («quiero 2», «2 unidades», «3 lámparas», «sí, 2», «dame 1», o la cantidad suelta dentro de un mensaje con sus datos), false si solo pregunta precios («¿cuánto son 2?»). Si contesta «sí» a una pregunta del bot que proponía una cantidad, esa es la cantidad (decidida). nombre = su nombre completo; celular y dni si los da; direccion SOLO si es una dirección de calle (avenida, jirón, calle, mz, lote, número), nunca una ciudad o distrito suelto; referencia SOLO si da una referencia de su dirección de entrega («cerca del mercado», «frente al colegio»), nunca su ciudad, su distrito ni lo que contesta a una pregunta de «¿de cuál?». Lo que no dice, null. Nunca inventes." },
+        { role: "system", content: "Lees el ÚLTIMO mensaje de un cliente de una tienda por WhatsApp y sacas SOLO los datos que él da ahí, tal cual. El mensaje anterior del bot es solo contexto: nunca copies datos de ahí (por ejemplo, el nombre con el que el bot lo saludó). cantidad = cuántas unidades quiere; cantidad_decidida = true solo si la está pidiendo o confirmando («quiero 2», «2 unidades», «3 lámparas», «sí, 2», «dame 1», o la cantidad suelta dentro de un mensaje con sus datos), false si solo pregunta precios («¿cuánto son 2?»). Si contesta «sí» a una pregunta del bot que proponía una cantidad, esa es la cantidad (decidida). nombre = su nombre completo; celular y dni si los da; direccion SOLO si es una dirección de calle (avenida, jirón, calle, mz, lote, número), nunca una ciudad o distrito suelto; referencia SOLO si da una referencia de su dirección de entrega («cerca del mercado», «frente al colegio»), nunca su ciudad, su distrito ni lo que contesta a una pregunta de «¿de cuál?». variante = la talla, color o modelo del producto que elige en este mensaje, tal cual lo escribe («negras», «talla M», «la blanca»); null si no lo dice. Lo que no dice, null. Nunca inventes." },
         { role: "user", content: `Mensaje anterior del bot: «${ultimoBot.slice(0, 600)}»\nMensaje del cliente: «${e.mensaje.slice(0, 600)}»` },
       ],
     }),
@@ -581,7 +694,7 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
     : "(vacía)";
   // Qué falta para el pedido: con todo completo, se le dice que lo cree (examen 3-dic: tenía todos los datos de Lima y
   // escribió «tu pedido está en proceso» sin crearlo).
-  const faltanTexto = () => faltanPara(st.ficha);
+  const faltanTexto = () => faltanPara(st.ficha, e.variantes ?? []);
   let avisoDatos = "";
   // 🔢 «el 2» / «la primera» justo después de una lista «📍 *…*»: es la opción de ESA lista, no la cantidad (batería fija
   // 5-dic, Huancavelica: «el 2» → «Perfecto, 2 lámparas»).
@@ -648,6 +761,17 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
         // En provincia no hay dirección: «AV TAHUANTINSUYO» era el nombre de la sede (4-dic).
         if ((k === "direccion" || k === "referencia") && st.ficha.zona?.valor === "provincia") continue;
         datos[k] = String(v).trim();
+      }
+      // 🎨 La talla/color que eligió («quiero 2 negras»): se busca en el catálogo de cada variante (5-dic, batería de
+      // variantes: la IA decía «el negro está disponible» sin anotarlo y después lo volvía a preguntar).
+      const dichoV = String((dx as any)?.variante ?? "").trim();
+      if (dichoV && (e.variantes ?? []).length) {
+        const trozos = [dichoV, ...dichoV.split(/[,;/]|\s+y\s+|\s+/)].map((x) => x.trim()).filter((x) => x.length >= 1 && (x === dichoV || !/^\d+$/.test(x)));   // «2 negras»: el 2 es la cantidad, no la talla 2
+        for (const v of e.variantes ?? []) {
+          if (st.ficha[v.clave]?.valor || !v.valores.length) continue;
+          const val = trozos.map((t) => valorDeVariante(v, t)).find(Boolean);
+          if (val) datos[v.clave] = val;
+        }
       }
       if (Object.keys(datos).length) {
         const res = ejecutar("anotar_ficha", { datos, fuente: "cliente" }, st);
@@ -809,6 +933,46 @@ export async function responderVendedor(e: EntradaCerebro): Promise<SalidaCerebr
   }
   // Nunca le llega al cliente el nombre de una herramienta escrito como texto («anotar_ficha({…})», 4-dic).
   texto = texto.replace(new RegExp(`\\b(${NOMBRES_TOOLS.join("|")})\\s*\\([^)]*\\)?\\)?`, "g"), "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-  const burbujas = texto.split(/\n\s*---\s*\n/).map((s) => s.trim()).filter(Boolean).slice(0, 2);
+  // 📍 Opciones de la herramienta escritas sin el formato de lista («- Callería», «1. Yarinacocha», «• SEDE — ref»): se
+  // les pone «📍 *NOMBRE*» para que salgan como botones (antes, a veces, la lista de distritos llegaba como texto suelto).
+  {
+    const ops: string[] = (st as any).opcionesLista ?? [];
+    if (ops.length >= 2) {
+      const nz = (x: string) => x.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+      const porNombre = new Map(ops.map((o) => [nz(o), o]));
+      let cambiadas = 0;
+      const lineas = texto.split("\n").map((ln) => {
+        if (/^\s*📍\s*\*/u.test(ln)) return ln;
+        const m = ln.match(/^\s*(?:[-•·*]|\d{1,2}[.)]|[\p{Extended_Pictographic}️]+)?\s*\**([^*—–\n]+?)\**\s*(?:[—–]|\s-\s)?\s*(.*)$/u);
+        if (!m) return ln;
+        const nombre = porNombre.get(nz(m[1]));
+        if (!nombre) return ln;
+        cambiadas++;
+        return `📍 *${nombre}*${m[2].trim() ? ` — ${m[2].trim()}` : ""}`;
+      });
+      if (cambiadas >= 2) { texto = lineas.join("\n"); trazas.push(`📍 lista sin formato arreglada (${cambiadas} opciones)`); }
+    }
+  }
+  // 👤 Un solo nombre para hablarle (5-dic, Rodrigo: «me dice Percy Rodrigo; con uno de los nombres está bien»). Si va
+  // el nombre completo (con apellido, p. ej. en un resumen) se deja; dos nombres seguidos sin apellido → el primero.
+  {
+    const nom = String(st.ficha.nombre?.valor ?? "").trim().split(/\s+/);
+    if (nom.length >= 3) {
+      const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      texto = texto.replace(new RegExp(`(^|[^\\p{L}])(${esc(nom[0])})\\s+${esc(nom[1])}(?!\\s+${esc(nom[2])})(?=[^\\p{L}]|$)`, "giu"), (_m, a, b) => `${a}${b}`);
+    }
+  }
+  // ❓ La pregunta con la que cierra cada burbuja, en negrita (5-dic, Rodrigo: «negritas al momento de hacer las
+  // preguntas»). Solo si el negocio usa negritas y la pregunta no trae ya asteriscos.
+  const negritaPregunta = (b: string) => {
+    if (e.estilo?.negritas === false) return b;
+    const lineas = b.split("\n");
+    const i = lineas.length - 1;
+    const m = lineas[i].match(/^(.*?)(¿[^¿?*]{3,140}\?)([\s\p{Extended_Pictographic}️‍]*)$/u);
+    if (!m) return b;
+    lineas[i] = `${m[1]}*${m[2]}*${m[3]}`;
+    return lineas.join("\n");
+  };
+  const burbujas = texto.split(/\n\s*---\s*\n/).map((s) => negritaPregunta(s.trim())).filter(Boolean).slice(0, 2);
   return { burbujas, ficha: st.ficha, acciones: st.acciones, trazas, pedidoCreado: st.pedido };
 }

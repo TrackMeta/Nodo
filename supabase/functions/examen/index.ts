@@ -144,6 +144,8 @@ async function correrV3(examen: any, conv: ConvExamen): Promise<Array<{ c: strin
     const r = await responderVendedor({
       apiKey: ai.api_key, model, negocio: { nombre: (ch as any)?.nombre ?? "", texto: String((ch as any)?.negocio ?? "") },
       producto, neg, medios, ficha, historial, mensaje: c, pedidoCreado,
+      // Producto de prueba en memoria (variantes, stock, envío cobrado) — ver Bateria.prueba.
+      ...(bat.prueba ? { variantes: bat.prueba.variantes, stock: bat.prueba.stock ?? null, envioCobro: bat.prueba.envioCobro } : {}),
       anotarUso: (m, entrada, salida, cache) => anotarUsoIA(db, channelId, ai.provider ?? "openai", m, "examen", entrada, salida, cache),
     });
     ficha = r.ficha; pedidoCreado = r.pedidoCreado;
